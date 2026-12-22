@@ -11,6 +11,13 @@ export async function connectDatabase(uri) {
   return mongoose.connection;
 }
 
+// Builds the indexes declared in every registered model (e.g. the unique email index) and
+// waits for them. Running this before accepting traffic means database-level rules such as
+// "no duplicate emails" are enforced from the very first request.
+export async function ensureIndexes() {
+  await Promise.all(Object.values(mongoose.models).map((model) => model.init()));
+}
+
 export async function disconnectDatabase() {
   await mongoose.disconnect();
 }

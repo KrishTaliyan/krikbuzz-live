@@ -1,13 +1,22 @@
 import http from 'node:http';
 import { assertRequiredConfig, config } from './config/env.js';
-import { connectDatabase, disconnectDatabase } from './config/database.js';
+import { connectDatabase, disconnectDatabase, ensureIndexes } from './config/database.js';
 import { createApp } from './app.js';
+import { ensureDemoUsers } from './services/demoUsers.service.js';
 
 async function start() {
   assertRequiredConfig();
 
   await connectDatabase(config.mongodbUri);
-  console.log('[db] connected to MongoDB');
+  // The imports at the top of this file load every route, service and therefore every
+  // Mongoose model, so ensureIndexes() sees all of them.
+  await ensureIndexes();
+  console.log('[db] connected to MongoDB, indexes ready');
+
+  if (config.demoAccounts.length > 0) {
+    await ensureDemoUsers(config.demoAccounts);
+    console.log(`[auth] demo accounts ready: ${config.demoAccounts.map((a) => a.email).join(', ')}`);
+  }
 
   const app = createApp();
   // We create the HTTP server ourselves (instead of app.listen) so the WebSocket

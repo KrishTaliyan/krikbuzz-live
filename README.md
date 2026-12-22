@@ -35,7 +35,7 @@ a built-in ball simulator, so the app never depends on an external cricket API.
 | --- | --- | --- |
 | — | Project foundation: Express server, MongoDB connection, `GET /api/health` | ✅ Done |
 | — | Client foundation: dark theme, responsive app shell, live server status, 404 page | ✅ Done |
-| M1 | Auth and roles (signup, login, fan/admin enforced on server) | ⏳ Planned |
+| M1 | Auth and roles: signup, login, bcrypt, JWT bearer auth, fan/admin enforced on the server, login/signup/profile pages | ✅ Done (admin-only route arrives with `/simulate` in M2) |
 | M2 | Ball simulator, sequenced deliveries, scoreboard | ⏳ Planned |
 | M3 | WebSocket fan-out and reconnect replay | ⏳ Planned |
 | M4 | Over predictions and leaderboard | ⏳ Planned |
@@ -114,6 +114,20 @@ See [`server/.env.example`](server/.env.example).
 | `JWT_SECRET` | yes | Secret used to sign login tokens |
 | `JWT_EXPIRES_IN` | no | Token lifetime, default `7d` |
 | `CLIENT_ORIGIN` | no | Comma-separated browser origins allowed by CORS, default `http://localhost:5173` |
+| `DEMO_ADMIN_EMAIL` / `DEMO_ADMIN_PASSWORD` | no | Demo admin account, created or reset at startup when both are set |
+| `DEMO_FAN_EMAIL` / `DEMO_FAN_PASSWORD` | no | Demo fan account, created or reset at startup when both are set |
+
+## Test logins
+
+Signup always creates a **fan**. The only admin is the demo admin, created by the server from
+environment variables at startup.
+
+| Role | Email | Password |
+| --- | --- | --- |
+| Admin | `admin@krikbuzz.example` | _added here once the live site is deployed_ |
+| Fan | `fan@krikbuzz.example` | _added here once the live site is deployed_ |
+
+Locally, use the passwords you put in `server/.env`, or sign up for a new fan account.
 
 ## Tests
 
@@ -133,6 +147,19 @@ All responses are JSON. Errors always have the shape `{ "error": "message", "det
 | Method | Path | Auth | Description |
 | --- | --- | --- | --- |
 | GET | `/api/health` | — | Returns `{ "status": "ok" }` |
+| POST | `/api/auth/signup` | — | `{ name, email, password }` → `201 { token, user }`. Always creates a `fan` |
+| POST | `/api/auth/login` | — | `{ email, password }` → `200 { token, user }` |
+| GET | `/api/auth/me` | Bearer | `{ user }` for the token's owner (used to restore a session) |
+
+`user` is always `{ id, name, email, role }`; the password hash is never returned.
+Authenticated requests send `Authorization: Bearer <token>`.
+
+| Status | When |
+| --- | --- |
+| 400 | Validation failed (invalid email, password shorter than 8 characters, missing name…) |
+| 401 | Missing, invalid or expired token; wrong email or password |
+| 403 | Logged in but the role is not allowed (e.g. a fan calling an admin route) |
+| 409 | Signup with an email that already has an account |
 
 More endpoints are added to this table as they are implemented.
 
@@ -145,3 +172,4 @@ change is reviewed, run and tested before it is committed.
 | --- | --- | --- | --- |
 | 23 Dec | Project foundation | Proposed the repository layout and wrote the Express app, config loading, MongoDB connection, error handler and health endpoint | `npm test` (3 tests passing: health contract, JSON 404, malformed JSON → 400); started the server against local MongoDB and called `/api/health` with curl |
 | 23 Dec | Client foundation | Wrote the Vite/Tailwind setup, design tokens, app layout, fetch wrapper and server status card | `npm run build` succeeds; ran the dev server, confirmed the `/api` proxy returns `{"status":"ok"}`; checked screenshots at 390 px and 1280 px widths |
+| 23 Dec | M1 auth and roles | Wrote the User model, validators, auth service, `requireAuth`/`requireRole` middleware, demo account seeding, auth tests, and the login/signup/profile UI | `npm test` (27 tests passing, incl. role escalation, duplicate email race, forged/expired/`alg:none` tokens, fan → 403); exercised every endpoint with curl against local MongoDB and checked the stored hashes; drove the UI in headless Edge (13 checks: redirect to login, wrong password alert, login, session restore on reload, logout, duplicate signup) |

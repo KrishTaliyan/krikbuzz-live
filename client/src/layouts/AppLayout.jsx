@@ -1,5 +1,6 @@
-import { NavLink, Outlet } from 'react-router';
+import { Link, NavLink, Outlet } from 'react-router';
 import Logo from '../components/Logo.jsx';
+import { useAuth } from '../hooks/useAuth.js';
 
 // Navigation only lists pages that actually exist. Entries are added as features ship.
 const NAV_ITEMS = [{ to: '/', label: 'Home', end: true }];
@@ -9,6 +10,42 @@ function navLinkClass({ isActive }) {
     'rounded-lg px-3 py-2 text-sm font-medium transition-colors',
     isActive ? 'bg-ink-800 text-neon-400' : 'text-ink-300 hover:text-white',
   ].join(' ');
+}
+
+function AccountLink() {
+  const { user, isRestoring } = useAuth();
+
+  // Avoid flashing "Log in" while a saved session is still being checked.
+  if (isRestoring) return <span className="h-9 w-20 animate-pulse rounded-lg bg-ink-800" aria-hidden="true" />;
+
+  if (!user) {
+    return (
+      <Link
+        to="/login"
+        className="rounded-lg bg-neon-400 px-3.5 py-2 text-sm font-semibold text-ink-950 hover:bg-neon-300"
+      >
+        Log in
+      </Link>
+    );
+  }
+
+  return (
+    <NavLink
+      to="/profile"
+      aria-label={`Your profile (${user.name})`}
+      className={({ isActive }) =>
+        `flex items-center gap-2 rounded-lg py-1 pl-1 pr-3 text-sm font-medium ${isActive ? 'bg-ink-800 text-neon-400' : 'text-ink-300 hover:text-white'}`
+      }
+    >
+      <span
+        aria-hidden="true"
+        className="grid size-7 place-items-center rounded-md bg-neon-400 font-display font-bold text-ink-950"
+      >
+        {user.name.charAt(0).toUpperCase()}
+      </span>
+      <span className="hidden max-w-32 truncate sm:inline">{user.name}</span>
+    </NavLink>
+  );
 }
 
 export default function AppLayout() {
@@ -25,18 +62,21 @@ export default function AppLayout() {
       <header className="sticky top-0 z-40 border-b border-ink-700/60 bg-ink-950/85 backdrop-blur">
         <div className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-4 px-4">
           <Logo />
-          <nav aria-label="Main">
-            <ul className="flex items-center gap-1">
-              {NAV_ITEMS.map((item) => (
-                <li key={item.to}>
-                  {/* NavLink sets aria-current="page" on the active link automatically */}
-                  <NavLink to={item.to} end={item.end} className={navLinkClass}>
-                    {item.label}
-                  </NavLink>
-                </li>
-              ))}
-            </ul>
-          </nav>
+          <div className="flex items-center gap-2">
+            <nav aria-label="Main">
+              <ul className="flex items-center gap-1">
+                {NAV_ITEMS.map((item) => (
+                  <li key={item.to}>
+                    {/* NavLink sets aria-current="page" on the active link automatically */}
+                    <NavLink to={item.to} end={item.end} className={navLinkClass}>
+                      {item.label}
+                    </NavLink>
+                  </li>
+                ))}
+              </ul>
+            </nav>
+            <AccountLink />
+          </div>
         </div>
       </header>
 

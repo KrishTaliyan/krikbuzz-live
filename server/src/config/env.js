@@ -12,6 +12,27 @@ function splitList(value) {
     .filter(Boolean);
 }
 
+// Demo accounts for reviewers. An account is only created when both its email and password are set.
+function readDemoAccounts() {
+  const accounts = [
+    {
+      name: 'Demo Admin',
+      email: process.env.DEMO_ADMIN_EMAIL,
+      password: process.env.DEMO_ADMIN_PASSWORD,
+      role: 'admin',
+    },
+    {
+      name: 'Demo Fan',
+      email: process.env.DEMO_FAN_EMAIL,
+      password: process.env.DEMO_FAN_PASSWORD,
+      role: 'fan',
+    },
+  ];
+  return accounts
+    .filter((account) => account.email && account.password)
+    .map((account) => ({ ...account, email: account.email.trim().toLowerCase() }));
+}
+
 export const config = {
   nodeEnv: process.env.NODE_ENV ?? 'development',
   port: Number(process.env.PORT ?? 4000),
@@ -20,6 +41,7 @@ export const config = {
   jwtExpiresIn: process.env.JWT_EXPIRES_IN ?? '7d',
   // Browser origins allowed to call the API (the Vercel URL in production).
   clientOrigins: splitList(process.env.CLIENT_ORIGIN ?? 'http://localhost:5173'),
+  demoAccounts: readDemoAccounts(),
 };
 
 // Called once at startup. Failing fast with a clear message is better than
