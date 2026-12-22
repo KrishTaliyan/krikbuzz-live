@@ -1,0 +1,55 @@
+@import 'tailwindcss';
+
+/*
+  Design tokens. Tailwind v4 turns every variable below into utility classes,
+  e.g. --color-neon-400 → bg-neon-400 / text-neon-400, --font-display → font-display.
+*/
+@theme {
+  --font-sans: 'Inter Variable', ui-sans-serif, system-ui, sans-serif;
+  --font-display: 'Barlow Condensed', 'Inter Variable', ui-sans-serif, sans-serif;
+
+  /* Deep black → charcoal surfaces */
+  --color-ink-950: #050607;
+  --color-ink-900: #0a0c0f;
+  --color-ink-850: #0f1216;
+  --color-ink-800: #151920;
+  --color-ink-700: #1f242d;
+  --color-ink-600: #2c323d;
+  --color-ink-400: #8a93a3;
+  --color-ink-300: #b4bcc8;
+
+  /* Neon lime primary accent */
+  --color-neon-300: #dcff7a;
+  --color-neon-400: #c6ff2e;
+  --color-neon-500: #a6e000;
+}
+
+@layer base {
+  html {
+    color-scheme: dark;
+  }
+
+  body {
+    @apply min-h-dvh bg-ink-950 font-sans text-white antialiased;
+    /* Subtle floodlight glow at the top of every page */
+    background-image: radial-gradient(60rem 28rem at 50% -8rem, rgb(198 255 46 / 0.07), transparent);
+    background-repeat: no-repeat;
+  }
+
+  /* One consistent, clearly visible keyboard focus style across the app */
+  :focus-visible {
+    outline: 2px solid var(--color-neon-400);
+    outline-offset: 2px;
+  }
+}
+
+/* Respect users who ask the OS for less motion */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before,
+  ::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

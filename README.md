@@ -34,6 +34,7 @@ a built-in ball simulator, so the app never depends on an external cricket API.
 | ID | Feature | Status |
 | --- | --- | --- |
 | — | Project foundation: Express server, MongoDB connection, `GET /api/health` | ✅ Done |
+| — | Client foundation: dark theme, responsive app shell, live server status, 404 page | ✅ Done |
 | M1 | Auth and roles (signup, login, fan/admin enforced on server) | ⏳ Planned |
 | M2 | Ball simulator, sequenced deliveries, scoreboard | ⏳ Planned |
 | M3 | WebSocket fan-out and reconnect replay | ⏳ Planned |
@@ -88,6 +89,20 @@ curl http://localhost:4000/api/health
 # {"status":"ok"}
 ```
 
+### Frontend
+
+In a second terminal (the backend must be running):
+
+```bash
+cd client
+npm install
+npm run dev               # opens on http://localhost:5173
+```
+
+In development Vite forwards `/api` and `/ws` to `http://localhost:4000`, so no frontend env file is
+needed. In production set `VITE_API_URL` to the public backend URL (see
+[`client/.env.example`](client/.env.example)).
+
 ### Environment variables (server)
 
 See [`server/.env.example`](server/.env.example).
@@ -129,3 +144,4 @@ change is reviewed, run and tested before it is committed.
 | Date | Task | What the AI did | How it was verified |
 | --- | --- | --- | --- |
 | 23 Dec | Project foundation | Proposed the repository layout and wrote the Express app, config loading, MongoDB connection, error handler and health endpoint | `npm test` (3 tests passing: health contract, JSON 404, malformed JSON → 400); started the server against local MongoDB and called `/api/health` with curl |
+| 23 Dec | Client foundation | Wrote the Vite/Tailwind setup, design tokens, app layout, fetch wrapper and server status card | `npm run build` succeeds; ran the dev server, confirmed the `/api` proxy returns `{"status":"ok"}`; checked screenshots at 390 px and 1280 px widths |
