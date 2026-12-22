@@ -1,0 +1,26 @@
+# Dependencies
+node_modules/
+
+# Environment files contain secrets. Only the .env.example templates are committed.
+.env
+.env.*
+!.env.example
+
+# Build and test output
+dist/
+build/
+coverage/
+
+# Logs
+*.log
+npm-debug.log*
+
+# OS and editor files
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/*
+!.vscode/extensions.json
+
+# Local AI tool settings
+.claude/settings.local.json

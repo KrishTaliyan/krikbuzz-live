@@ -1,0 +1,131 @@
+# Krikbuzz Live
+
+**Your Match. Your Moment. Live.**
+
+Krikbuzz Live is a mobile-first, real-time cricket match centre. Fans watch a live scoreboard and
+ball-by-ball feed, predict the runs in the next over, compete on a leaderboard, chat with other fans
+and ask an AI assistant questions about the match. An always-running demo match (`demo`) is driven by
+a built-in ball simulator, so the app never depends on an external cricket API.
+
+> Status: in active development for the India AI Open Round 2 build (21–27 Dec).
+> The feature table below is kept honest: only items marked ✅ are implemented and tested.
+
+## Live links
+
+| What | URL |
+| --- | --- |
+| Frontend | _not deployed yet_ |
+| Backend health | _not deployed yet_ |
+
+## Tech stack
+
+| Layer | Choice |
+| --- | --- |
+| Frontend | React, Vite, Tailwind CSS, React Router, Fetch API |
+| Backend | Node.js 22, Express 5 (ES modules), native WebSockets (`ws`) |
+| Auth | JWT bearer tokens, bcrypt password hashing |
+| Database | MongoDB (Atlas in production), Mongoose |
+| AI | Gemini or Groq, configured through environment variables |
+| Tests | Vitest, Supertest, mongodb-memory-server |
+| Hosting | Vercel (frontend), persistent Node host (backend), MongoDB Atlas |
+
+## Feature status
+
+| ID | Feature | Status |
+| --- | --- | --- |
+| — | Project foundation: Express server, MongoDB connection, `GET /api/health` | ✅ Done |
+| M1 | Auth and roles (signup, login, fan/admin enforced on server) | ⏳ Planned |
+| M2 | Ball simulator, sequenced deliveries, scoreboard | ⏳ Planned |
+| M3 | WebSocket fan-out and reconnect replay | ⏳ Planned |
+| M4 | Over predictions and leaderboard | ⏳ Planned |
+| M5 | Fan chat with rate limit and AI moderation | ⏳ Planned |
+| M6 | AI commentary and grounded "Ask the match" | ⏳ Planned |
+| M7 | Responsive, accessible UI with loading, empty and error states | ⏳ Planned |
+| G1 | WebSocket hub across 2 instances with Redis pub/sub | ⏳ Planned |
+| G2 | AI innings summary | ⏳ Planned |
+
+## Repository layout
+
+```
+.
+├── client/            React + Vite web app
+├── server/            Express API, WebSocket hub, ball simulator
+│   ├── src/
+│   │   ├── config/        environment config and database connection
+│   │   ├── controllers/   thin HTTP handlers
+│   │   ├── middleware/    error handling, auth, validation
+│   │   ├── models/        Mongoose schemas
+│   │   ├── routes/        URL → controller mapping
+│   │   ├── services/      business logic
+│   │   ├── simulator/     demo match ball generator
+│   │   ├── websocket/     WebSocket hub
+│   │   └── utils/
+│   └── tests/
+├── README.md
+└── ARCHITECTURE.md
+```
+
+## Running locally
+
+### Prerequisites
+
+- Node.js 22 or newer
+- MongoDB: either a local `mongod` (default `mongodb://127.0.0.1:27017`) or a MongoDB Atlas connection string
+
+### Backend
+
+```bash
+cd server
+npm install
+cp .env.example .env      # then edit .env: set MONGODB_URI and a long random JWT_SECRET
+npm run dev               # starts on http://localhost:4000 and restarts on file changes
+```
+
+Check it is running:
+
+```bash
+curl http://localhost:4000/api/health
+# {"status":"ok"}
+```
+
+### Environment variables (server)
+
+See [`server/.env.example`](server/.env.example).
+
+| Variable | Required | Description |
+| --- | --- | --- |
+| `PORT` | no | HTTP port, default `4000` |
+| `MONGODB_URI` | yes | MongoDB connection string |
+| `JWT_SECRET` | yes | Secret used to sign login tokens |
+| `JWT_EXPIRES_IN` | no | Token lifetime, default `7d` |
+| `CLIENT_ORIGIN` | no | Comma-separated browser origins allowed by CORS, default `http://localhost:5173` |
+
+## Tests
+
+```bash
+cd server
+npm test
+```
+
+Tests never touch your real database: each test file starts its own in-memory MongoDB through
+`mongodb-memory-server` (the first run downloads a MongoDB binary, so it is slower).
+
+## API
+
+All responses are JSON. Errors always have the shape `{ "error": "message", "details": [...] }`
+(`details` only appears for validation errors).
+
+| Method | Path | Auth | Description |
+| --- | --- | --- | --- |
+| GET | `/api/health` | — | Returns `{ "status": "ok" }` |
+
+More endpoints are added to this table as they are implemented.
+
+## AI usage log
+
+AI tool used: **Claude Code (Claude Opus 5.5)**, as a pair-programming assistant. Every AI-assisted
+change is reviewed, run and tested before it is committed.
+
+| Date | Task | What the AI did | How it was verified |
+| --- | --- | --- | --- |
+| 23 Dec | Project foundation | Proposed the repository layout and wrote the Express app, config loading, MongoDB connection, error handler and health endpoint | `npm test` (3 tests passing: health contract, JSON 404, malformed JSON → 400); started the server against local MongoDB and called `/api/health` with curl |

@@ -1,0 +1,38 @@
+// Every setting that changes between machines (local, test, production) lives here.
+// Other modules import `config` instead of reading process.env directly, so there is
+// exactly one place to look when a setting is wrong.
+//
+// Locally the values come from server/.env (loaded by `node --env-file-if-exists=.env`).
+// In production they are set in the hosting provider's dashboard.
+
+function splitList(value) {
+  return value
+    .split(',')
+    .map((item) => item.trim())
+    .filter(Boolean);
+}
+
+export const config = {
+  nodeEnv: process.env.NODE_ENV ?? 'development',
+  port: Number(process.env.PORT ?? 4000),
+  mongodbUri: process.env.MONGODB_URI ?? '',
+  jwtSecret: process.env.JWT_SECRET ?? '',
+  jwtExpiresIn: process.env.JWT_EXPIRES_IN ?? '7d',
+  // Browser origins allowed to call the API (the Vercel URL in production).
+  clientOrigins: splitList(process.env.CLIENT_ORIGIN ?? 'http://localhost:5173'),
+};
+
+// Called once at startup. Failing fast with a clear message is better than
+// starting a server that breaks on the first request.
+export function assertRequiredConfig() {
+  const missing = [];
+  if (!config.mongodbUri) missing.push('MONGODB_URI');
+  if (!config.jwtSecret) missing.push('JWT_SECRET');
+
+  if (missing.length > 0) {
+    throw new Error(
+      `Missing required environment variables: ${missing.join(', ')}. ` +
+        'Copy server/.env.example to server/.env and fill them in.',
+    );
+  }
+}
