@@ -1,3 +1,4 @@
+import { MotionConfig } from 'framer-motion';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { BrowserRouter } from 'react-router';
@@ -15,7 +16,10 @@ createRoot(document.getElementById('root')).render(
   <StrictMode>
     <BrowserRouter>
       <AuthProvider>
-        <App />
+        {/* Animations are skipped for users who ask their OS for reduced motion. */}
+        <MotionConfig reducedMotion="user">
+          <App />
+        </MotionConfig>
       </AuthProvider>
     </BrowserRouter>
   </StrictMode>,

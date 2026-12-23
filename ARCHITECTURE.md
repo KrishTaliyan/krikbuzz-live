@@ -223,6 +223,27 @@ the two. Tests cover both overlap cases: balls arriving before the query runs (i
 the result, so they must be deduplicated) and after it ran (only in the buffer, so they must be
 drained). Breaking the dedupe, the buffering or the register-first order each makes a test fail.
 
+### On the fan's device
+
+`client/src/hooks/useLiveMatch.js` runs the live match screen:
+
+1. **Load over HTTP.** `GET /api/matches/:id` returns the match, the full scoreboard and the last 12
+   balls. The newest ball's `seq` becomes `lastSeq`.
+2. **Open the WebSocket with `since=lastSeq`**, so the server sends anything bowled between the HTTP
+   response and the socket opening. Each `ball` with `seq ≤ lastSeq` is ignored, so a ball is never
+   applied twice, even if a message is repeated.
+3. **Update from each ball alone.** Every ball carries a `scoreAfter` snapshot (score, overs, run
+   rate, target, batters, bowler), so the screen never needs to replay history or re-request the
+   score. The full scorecard is re-fetched only when an innings or game changes, or when the fan
+   opens the Scorecard tab.
+4. **Reconnect by itself.** On close it retries after 1 s, 2 s, 4 s… up to 10 s, each multiplied by a
+   random factor between 0.5 and 1 so that thousands of fans who dropped together do not reconnect
+   together. It waits for the browser's `online` event when the device is offline, and reconnects
+   straight away when a suspended phone tab becomes visible again. Every attempt uses the latest
+   `lastSeq`, and after the replay the screen shows "Back online · caught up on N missed balls".
+5. **Celebrate only live moments.** FOUR/SIX/WICKET animations and screen-reader announcements fire
+   only for balls with `seq` after the replay's `lastSeq`, never for balls caught up after a reconnect.
+
 ### Protecting the server
 
 - **Slow consumers.** If more than 1 MB is waiting unsent in a fan's socket, the hub disconnects that
@@ -243,6 +264,10 @@ every ball in order, then 10 fans drop off, miss balls and must catch up exactly
 server → fan p95 **13 ms**, fan-out spread max **9 ms**, max gap between balls **2.5 s**, all
 reconnecting fans caught up with no gaps or duplicates. The same script is run against the
 deployed backend with `--url wss://…`.
+
+A scripted headless-browser run of the live match screen switched the browser offline for 8 s while
+the match continued. On reconnect it showed "caught up on 3 missed balls", and the balls on screen
+matched the server's stored balls exactly, with no gaps or duplicates.
 
 ## 8. Scaling strategy _(planned)_
 

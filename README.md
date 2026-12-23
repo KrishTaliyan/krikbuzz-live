@@ -21,7 +21,7 @@ a built-in ball simulator, so the app never depends on an external cricket API.
 
 | Layer | Choice |
 | --- | --- |
-| Frontend | React, Vite, Tailwind CSS, React Router, Fetch API |
+| Frontend | React, Vite, Tailwind CSS, React Router, Framer Motion, Fetch API |
 | Backend | Node.js 22, Express 5 (ES modules), native WebSockets (`ws`) |
 | Auth | JWT bearer tokens, bcrypt password hashing |
 | Database | MongoDB (Atlas in production), Mongoose |
@@ -34,14 +34,14 @@ a built-in ball simulator, so the app never depends on an external cricket API.
 | ID | Feature | Status |
 | --- | --- | --- |
 | — | Project foundation: Express server, MongoDB connection, `GET /api/health` | ✅ Done |
-| — | Client foundation: dark theme, responsive app shell, live server status, 404 page | ✅ Done |
+| — | Client foundation: dark theme, responsive app shell, 404 page | ✅ Done |
 | M1 | Auth and roles: signup, login, bcrypt, JWT bearer auth, fan/admin enforced on the server, login/signup/profile pages | ✅ Done |
-| M2 | Always-live `demo` match (a ball every 2.5 s, loops forever), every delivery stored with a unique increasing `seq`, scoreboard rebuilt from stored balls (runs, wickets, legal-ball overs, run rate, extras, batters, bowlers, chase, result), admin-only `/simulate` | ✅ Done (API; the live match screen arrives with M3) |
-| M3 | WebSocket hub `/ws?matchId=&since=`: fan-out to every fan, reconnect replay with no gaps or duplicates, slow-consumer protection, heartbeats, live audience count | ✅ Server done and load-tested (50 fans locally); live match screen in progress |
+| M2 | Always-live `demo` match (a ball every 2.5 s, loops forever), every delivery stored with a unique increasing `seq`, scoreboard rebuilt from stored balls (runs, wickets, legal-ball overs, run rate, extras, batters, bowlers, chase, result), admin-only `/simulate` | ✅ Done |
+| M3 | WebSocket hub `/ws?matchId=&since=`: fan-out to every fan, reconnect replay with no gaps or duplicates, slow-consumer protection, heartbeats, live audience count. Live match screen: score, batters and bowler, this over, ball-by-ball feed, full scorecard, auto-reconnect with a "caught up on N balls" notice | ✅ Done (load-tested with 50 fans locally) |
 | M4 | Over predictions and leaderboard | ⏳ Planned |
 | M5 | Fan chat with rate limit and AI moderation | ⏳ Planned |
 | M6 | AI commentary and grounded "Ask the match" | ⏳ Planned |
-| M7 | Responsive, accessible UI with loading, empty and error states | ⏳ Planned |
+| M7 | Responsive, accessible UI with loading, empty and error states | 🟡 In progress (done for the live match screen: loading/error/empty states, keyboard tabs, screen-reader announcements for key moments, reduced motion) |
 | G1 | WebSocket hub across 2 instances with Redis pub/sub | ⏳ Planned |
 | G2 | AI innings summary | ⏳ Planned |
 
@@ -50,6 +50,14 @@ a built-in ball simulator, so the app never depends on an external cricket API.
 ```
 .
 ├── client/            React + Vite web app
+│   └── src/
+│       ├── components/    shared UI; match/ holds the live match screen parts
+│       ├── context/       signed-in user
+│       ├── hooks/         useAuth, useLiveMatch (WebSocket + reconnect)
+│       ├── layouts/       header, navigation, footer
+│       ├── pages/         one file per route
+│       ├── services/      API and WebSocket URLs
+│       └── utils/         cricket formatting, team colours
 ├── server/            Express API, WebSocket hub, ball simulator
 │   ├── src/
 │   │   ├── config/        environment config and database connection
@@ -228,3 +236,4 @@ every change, and nothing was committed until it passed the checks listed below.
 | 23 Dec | Auth (M1) | Drafted the auth service, middleware, tests and login/signup/profile pages | The JWT carries only the user id and the role is read from the database on every request; admins can only be created on the server | 27 automated tests (role escalation, duplicate-email race, forged/expired/`alg:none` tokens, fan → 403); curl against local MongoDB; scripted browser run of the login, logout and signup flows |
 | 23 Dec | Simulator and scoreboard (M2) | Drafted the cricket rules engine, delivery generator, simulator loop, match API and tests | The scoreboard is never stored, only rebuilt from balls; a ball is saved before it is announced; one queue for all ticks so seq can't collide; old games pruned to fit the free database tier | 76 automated tests, incl. a hand-checked over with every extra type, innings/result rules and concurrent `/simulate` calls; broke the save-before-announce and queue logic on purpose to confirm the tests fail; ran the server, measured ~2.5 s gaps, hard-killed it and confirmed it resumed at the same score with contiguous seqs |
 | 23 Dec | WebSocket hub and replay (M3) | Drafted the hub, the replay/live hand-off, the WebSocket tests and the load-test script | Register the fan before reading MongoDB, buffer live balls during the replay, dedupe by last sent seq; disconnect slow fans and let replay recover them | 14 WebSocket tests incl. both replay/live overlap races and 50 concurrent fans; broke the dedupe, the buffering and the register-first order on purpose to confirm each fails a test; load test with 50 fans: p95 13 ms, all reconnecting fans caught up exactly |
+| 23 Dec | Live match screen (M3) | Drafted the live-match hook, the score/crease/over/feed/scorecard components and a scripted browser check | Every ball carries its own score snapshot, so the screen updates from the WebSocket alone; the full scorecard is fetched only when opened or when an innings changes; celebrations only for balls that arrive live, not replayed ones | Production build; scripted headless-browser run at 390 px and 1280 px: balls arrive live, going offline shows Offline, coming back shows "caught up on 3 missed balls" and the feed matches the server's balls exactly (no gaps or duplicates); keyboard tab switching; no console errors |

@@ -3,11 +3,15 @@ import Logo from '../components/Logo.jsx';
 import { useAuth } from '../hooks/useAuth.js';
 
 // Navigation only lists pages that actually exist. Entries are added as features ship.
-const NAV_ITEMS = [{ to: '/', label: 'Home', end: true }];
+// The logo already links home, so on narrow phones the separate Home link is hidden to save space.
+const NAV_ITEMS = [
+  { to: '/', label: 'Home', end: true, hideOnMobile: true },
+  { to: '/match/demo', label: 'Live Match' },
+];
 
 function navLinkClass({ isActive }) {
   return [
-    'rounded-lg px-3 py-2 text-sm font-medium transition-colors',
+    'whitespace-nowrap rounded-lg px-3 py-2 text-sm font-medium transition-colors',
     isActive ? 'bg-ink-800 text-neon-400' : 'text-ink-300 hover:text-white',
   ].join(' ');
 }
@@ -22,7 +26,7 @@ function AccountLink() {
     return (
       <Link
         to="/login"
-        className="rounded-lg bg-neon-400 px-3.5 py-2 text-sm font-semibold text-ink-950 hover:bg-neon-300"
+        className="whitespace-nowrap rounded-lg bg-neon-400 px-3.5 py-2 text-sm font-semibold text-ink-950 hover:bg-neon-300"
       >
         Log in
       </Link>
@@ -66,7 +70,7 @@ export default function AppLayout() {
             <nav aria-label="Main">
               <ul className="flex items-center gap-1">
                 {NAV_ITEMS.map((item) => (
-                  <li key={item.to}>
+                  <li key={item.to} className={item.hideOnMobile ? 'hidden sm:block' : undefined}>
                     {/* NavLink sets aria-current="page" on the active link automatically */}
                     <NavLink to={item.to} end={item.end} className={navLinkClass}>
                       {item.label}

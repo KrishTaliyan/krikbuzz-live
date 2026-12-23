@@ -1,0 +1,96 @@
+import { useEffect, useMemo, useState } from 'react';
+import { useParams } from 'react-router';
+import Button from '../components/Button.jsx';
+import Spinner from '../components/Spinner.jsx';
+import Tabs from '../components/Tabs.jsx';
+import BallFeed from '../components/match/BallFeed.jsx';
+import CatchUpToast from '../components/match/CatchUpToast.jsx';
+import CreasePanel from '../components/match/CreasePanel.jsx';
+import ScorecardPanel from '../components/match/ScorecardPanel.jsx';
+import ScorePanel from '../components/match/ScorePanel.jsx';
+import ThisOver from '../components/match/ThisOver.jsx';
+import { useLiveMatch } from '../hooks/useLiveMatch.js';
+import { ballKind, describeBall, endsInnings } from '../utils/cricket.js';
+
+export default function LiveMatchPage() {
+  const { matchId } = useParams();
+  const live = useLiveMatch(matchId);
+  const [activeTab, setActiveTab] = useState('feed');
+  const { refreshScoreboard } = live;
+
+  // The scorecard tab shows the server's full scoreboard; fetch a fresh one when it is opened.
+  useEffect(() => {
+    if (activeTab === 'scorecard') refreshScoreboard();
+  }, [activeTab, refreshScoreboard]);
+
+  const latestBall = live.balls.at(-1) ?? null;
+  // Celebrate only balls that arrived live, not ones replayed after a reconnect.
+  const momentBall = latestBall && live.liveSince !== null && latestBall.seq > live.liveSince ? latestBall : null;
+  const announcement = useMemo(() => describeMoment(momentBall, live.match), [momentBall, live.match]);
+
+  if (live.phase === 'loading') {
+    return (
+      <p role="status" className="flex items-center justify-center gap-3 py-24 text-ink-300">
+        <Spinner className="size-5 text-neon-400" />
+        Loading the match…
+      </p>
+    );
+  }
+
+  if (live.phase === 'error') {
+    return (
+      <div role="alert" className="mx-auto max-w-md py-20 text-center">
+        <h1 className="font-display text-3xl font-bold uppercase">Can&apos;t load the match</h1>
+        <p className="mt-3 text-ink-300">
+          {live.error?.status === 404 ? 'This match does not exist.' : live.error?.message}
+        </p>
+        {live.error?.status !== 404 && (
+          <Button onClick={live.retryLoad} className="mt-8">
+            Try again
+          </Button>
+        )}
+      </div>
+    );
+  }
+
+  return (
+    <div className="mx-auto max-w-3xl space-y-4">
+      <title>{`${live.match.title} · Krikbuzz Live`}</title>
+      <ScorePanel
+        match={live.match}
+        latestBall={latestBall}
+        scoreboard={live.scoreboard}
+        connection={live.connection}
+        watching={live.watching}
+        momentBall={momentBall}
+      />
+      <div className="grid gap-4 sm:grid-cols-2">
+        <CreasePanel latestBall={latestBall} />
+        <ThisOver balls={live.balls} latestBall={latestBall} />
+      </div>
+      <Tabs
+        label="Match details"
+        activeId={activeTab}
+        onChange={setActiveTab}
+        tabs={[
+          { id: 'feed', label: 'Ball by ball', content: <BallFeed balls={live.balls} /> },
+          { id: 'scorecard', label: 'Scorecard', content: <ScorecardPanel scoreboard={live.scoreboard} /> },
+        ]}
+      />
+      {/* Screen readers hear wickets, boundaries and innings changes, not every single ball. */}
+      <p className="sr-only" aria-live="polite">
+        {announcement}
+      </p>
+      <CatchUpToast catchUp={live.catchUp} />
+    </div>
+  );
+}
+
+function describeMoment(ball, match) {
+  if (!ball || !match) return '';
+  const { runs, wickets, overs } = ball.scoreAfter;
+  const score = `${ball.battingTeam} ${runs} for ${wickets} after ${overs} overs.`;
+  if (endsInnings(ball, match.oversPerInnings)) return `End of innings. ${score}`;
+  if (['wicket', 'four', 'six'].includes(ballKind(ball))) return `${describeBall(ball)}. ${score}`;
+  return '';
+}

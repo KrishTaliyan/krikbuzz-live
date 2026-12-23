@@ -1,0 +1,179 @@
+import { useCallback, useEffect, useReducer, useRef } from 'react';
+import { apiRequest, matchSocketUrl } from '../services/api.js';
+import { endsInnings } from '../utils/cricket.js';
+
+const MAX_BALLS_KEPT = 150; // enough for the feed and this over; older balls are dropped from memory
+const MAX_RECONNECT_DELAY_MS = 10_000;
+
+const initialState = {
+  phase: 'loading', // 'loading' | 'ready' | 'error'
+  error: null,
+  match: null,
+  scoreboard: null, // full scorecard from the API (refreshed when an innings ends)
+  balls: [], // oldest → newest
+  connection: 'connecting', // 'connecting' | 'live' | 'reconnecting' | 'offline'
+  watching: null,
+  catchUp: null, // { count, id } shown after a reconnect replay
+  liveSince: null, // seq of the last replayed ball; balls after it arrived live (used for animations)
+};
+
+function reducer(state, action) {
+  switch (action.type) {
+    case 'LOADED':
+      return {
+        ...state,
+        phase: 'ready',
+        error: null,
+        match: action.match,
+        scoreboard: action.scoreboard,
+        balls: action.balls,
+      };
+    case 'LOADING':
+      return { ...state, phase: 'loading', error: null };
+    case 'LOAD_FAILED':
+      return { ...state, phase: 'error', error: action.error };
+    case 'SCOREBOARD':
+      return { ...state, scoreboard: action.scoreboard };
+    case 'BALL': {
+      const last = state.balls.at(-1);
+      if (last && action.ball.seq <= last.seq) return state; // already have it
+      return { ...state, balls: [...state.balls, action.ball].slice(-MAX_BALLS_KEPT) };
+    }
+    case 'REPLAY_COMPLETE':
+      return {
+        ...state,
+        connection: 'live',
+        liveSince: action.lastSeq,
+        catchUp: action.isReconnect && action.replayed > 0 ? { count: action.replayed, id: Date.now() } : state.catchUp,
+      };
+    case 'CONNECTION':
+      return { ...state, connection: action.status };
+    case 'PRESENCE':
+      return { ...state, watching: action.watching };
+    default:
+      return state;
+  }
+}
+
+// Everything the live match screen needs: the scoreboard, recent balls and a WebSocket that
+// reconnects by itself and always asks for the balls it missed (since = last seq it has).
+export function useLiveMatch(matchId) {
+  const [state, dispatch] = useReducer(reducer, initialState);
+  const lastSeqRef = useRef(0);
+  const lastBallRef = useRef(null); // { game, innings } of the newest ball, to spot a new innings/game
+  const [loadAttempt, bumpLoadAttempt] = useReducer((count) => count + 1, 0);
+
+  const retryLoad = useCallback(() => {
+    dispatch({ type: 'LOADING' });
+    bumpLoadAttempt();
+  }, []);
+
+  const refreshScoreboard = useCallback(async () => {
+    try {
+      const data = await apiRequest(`/api/matches/${matchId}`);
+      dispatch({ type: 'SCOREBOARD', scoreboard: data.scoreboard });
+    } catch {
+      // The live view keeps working from the ball snapshots; the scorecard refreshes next time.
+    }
+  }, [matchId]);
+
+  // 1. Initial load over HTTP: match details, full scoreboard and the latest balls.
+  useEffect(() => {
+    const controller = new AbortController();
+    apiRequest(`/api/matches/${matchId}`, { signal: controller.signal })
+      .then((data) => {
+        const newest = data.recentBalls.at(-1);
+        lastSeqRef.current = newest?.seq ?? 0;
+        lastBallRef.current = newest ? { game: newest.game, innings: newest.innings } : null;
+        dispatch({ type: 'LOADED', match: data.match, scoreboard: data.scoreboard, balls: data.recentBalls });
+      })
+      .catch((error) => {
+        if (error.name !== 'AbortError') dispatch({ type: 'LOAD_FAILED', error });
+      });
+    return () => controller.abort();
+  }, [matchId, loadAttempt]);
+
+  const isReady = state.phase === 'ready';
+  const oversPerInnings = state.match?.oversPerInnings;
+
+  // 2. Live updates over WebSocket, from the last ball we have.
+  useEffect(() => {
+    if (!isReady) return undefined;
+
+    let socket = null;
+    let retryTimer = null;
+    let attempt = 0;
+    let stopped = false;
+    let hasBeenLive = false;
+
+    function connect() {
+      if (stopped) return;
+      clearTimeout(retryTimer);
+      dispatch({ type: 'CONNECTION', status: hasBeenLive ? 'reconnecting' : 'connecting' });
+      socket = new WebSocket(matchSocketUrl(matchId, lastSeqRef.current));
+
+      socket.onmessage = (event) => {
+        const message = JSON.parse(event.data);
+        if (message.type === 'ball') {
+          if (message.seq <= lastSeqRef.current) return; // never apply a ball twice
+          lastSeqRef.current = message.seq;
+          dispatch({ type: 'BALL', ball: message });
+          // Refresh the full scorecard when an innings ends or a new innings/game has started.
+          const previous = lastBallRef.current;
+          const changed = previous && (previous.game !== message.game || previous.innings !== message.innings);
+          lastBallRef.current = { game: message.game, innings: message.innings };
+          if (changed || endsInnings(message, oversPerInnings)) refreshScoreboard();
+        } else if (message.type === 'replay_complete') {
+          attempt = 0;
+          dispatch({ type: 'REPLAY_COMPLETE', replayed: message.replayed, lastSeq: message.lastSeq, isReconnect: hasBeenLive });
+          hasBeenLive = true;
+        } else if (message.type === 'presence') {
+          dispatch({ type: 'PRESENCE', watching: message.watching });
+        }
+      };
+
+      socket.onclose = () => {
+        if (stopped) return;
+        if (!navigator.onLine) {
+          dispatch({ type: 'CONNECTION', status: 'offline' }); // the 'online' event reconnects
+          return;
+        }
+        dispatch({ type: 'CONNECTION', status: 'reconnecting' });
+        // 1 s, 2 s, 4 s… up to 10 s. The random part spreads out thousands of fans who all
+        // lost the connection at the same moment, so they do not all hit the server at once.
+        const delay = Math.min(MAX_RECONNECT_DELAY_MS, 1000 * 2 ** attempt) * (0.5 + Math.random() / 2);
+        attempt += 1;
+        retryTimer = setTimeout(connect, delay);
+      };
+    }
+
+    const isClosed = () => !socket || socket.readyState === WebSocket.CLOSED;
+    const handleOnline = () => {
+      if (isClosed()) connect();
+    };
+    const handleOffline = () => {
+      dispatch({ type: 'CONNECTION', status: 'offline' });
+      socket?.close();
+    };
+    // Phones suspend background tabs; reconnect the moment the fan looks at the app again.
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible' && isClosed()) connect();
+    };
+
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+    document.addEventListener('visibilitychange', handleVisibility);
+    connect();
+
+    return () => {
+      stopped = true;
+      clearTimeout(retryTimer);
+      socket?.close();
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
+  }, [isReady, matchId, oversPerInnings, refreshScoreboard]);
+
+  return { ...state, refreshScoreboard, retryLoad };
+}

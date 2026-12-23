@@ -1,7 +1,17 @@
 // Small wrapper around fetch so every API call handles JSON, auth headers and errors the same way.
 
 // Empty in development (Vite proxies /api to the backend); the backend URL in production.
-const API_BASE_URL = (import.meta.env.VITE_API_URL ?? '').replace(/\/+$/, '');
+export const API_BASE_URL = (import.meta.env.VITE_API_URL ?? '').replace(/\/+$/, '');
+
+// ws://… or wss://… for /ws?matchId=…&since=…
+export function matchSocketUrl(matchId, since) {
+  const base = API_BASE_URL
+    ? API_BASE_URL.replace(/^http/, 'ws')
+    : `${window.location.protocol === 'https:' ? 'wss' : 'ws'}://${window.location.host}`;
+  const params = new URLSearchParams({ matchId });
+  if (since !== null && since !== undefined) params.set('since', String(since));
+  return `${base}/ws?${params}`;
+}
 
 export class ApiError extends Error {
   constructor(message, status, details) {
