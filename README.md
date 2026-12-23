@@ -35,8 +35,8 @@ a built-in ball simulator, so the app never depends on an external cricket API.
 | --- | --- | --- |
 | — | Project foundation: Express server, MongoDB connection, `GET /api/health` | ✅ Done |
 | — | Client foundation: dark theme, responsive app shell, live server status, 404 page | ✅ Done |
-| M1 | Auth and roles: signup, login, bcrypt, JWT bearer auth, fan/admin enforced on the server, login/signup/profile pages | ✅ Done (admin-only route arrives with `/simulate` in M2) |
-| M2 | Ball simulator, sequenced deliveries, scoreboard | ⏳ Planned |
+| M1 | Auth and roles: signup, login, bcrypt, JWT bearer auth, fan/admin enforced on the server, login/signup/profile pages | ✅ Done |
+| M2 | Always-live `demo` match (a ball every 2.5 s, loops forever), every delivery stored with a unique increasing `seq`, scoreboard rebuilt from stored balls (runs, wickets, legal-ball overs, run rate, extras, batters, bowlers, chase, result), admin-only `/simulate` | ✅ Done (API; the live match screen arrives with M3) |
 | M3 | WebSocket fan-out and reconnect replay | ⏳ Planned |
 | M4 | Over predictions and leaderboard | ⏳ Planned |
 | M5 | Fan chat with rate limit and AI moderation | ⏳ Planned |
@@ -116,6 +116,8 @@ See [`server/.env.example`](server/.env.example).
 | `CLIENT_ORIGIN` | no | Comma-separated browser origins allowed by CORS, default `http://localhost:5173` |
 | `DEMO_ADMIN_EMAIL` / `DEMO_ADMIN_PASSWORD` | no | Demo admin account, created or reset at startup when both are set |
 | `DEMO_FAN_EMAIL` / `DEMO_FAN_PASSWORD` | no | Demo fan account, created or reset at startup when both are set |
+| `SIMULATOR_ENABLED` | no | `false` turns the demo match simulator off (for extra instances), default `true` |
+| `SIMULATOR_INTERVAL_MS` | no | Time between deliveries, default `2500` (the brief requires ≤ 3000) |
 
 ## Test logins
 
@@ -150,26 +152,48 @@ All responses are JSON. Errors always have the shape `{ "error": "message", "det
 | POST | `/api/auth/signup` | — | `{ name, email, password }` → `201 { token, user }`. Always creates a `fan` |
 | POST | `/api/auth/login` | — | `{ email, password }` → `200 { token, user }` |
 | GET | `/api/auth/me` | Bearer | `{ user }` for the token's owner (used to restore a session) |
+| GET | `/api/matches` | — | `{ matches: [{ id, title, format, status, teams, latest: { seq, game, innings, battingTeam, score } }] }` |
+| GET | `/api/matches/:id` | — | `{ match, scoreboard, recentBalls }`. The scoreboard is rebuilt from the stored balls of the current game |
+| GET | `/api/matches/:id/balls?since=<seq>` | — | `{ balls: [...] }`: every stored ball with `seq > since`, ascending. `since` defaults to `0` |
+| POST | `/api/matches/:id/simulate` | Bearer, **admin** | `{ count?: 1–12 }` (default 1): bowls that many deliveries immediately → `201 { balls }` |
 
 `user` is always `{ id, name, email, role }`; the password hash is never returned.
 Authenticated requests send `Authorization: Bearer <token>`.
+
+A ball looks like this (`over` is 0-based, so `over: 4, ball: 3` is 4.3; `runs` are off the bat and
+`extras` are wides, no-balls, byes and leg byes):
+
+```json
+{
+  "matchId": "demo", "seq": 105, "game": 1, "innings": 1, "over": 4, "ball": 3,
+  "battingTeam": "Bengaluru Blazers", "bowlingTeam": "Kolkata Comets",
+  "batter": "Ishaan Rao", "nonStriker": "Aarav Menon", "bowler": "Harsh Tiwari",
+  "runs": 4, "extras": 0, "extraType": null,
+  "wicket": false, "wicketType": null, "dismissedBatter": null, "freeHit": false,
+  "scoreAfter": { "runs": 41, "wickets": 1, "legalBalls": 27, "overs": "4.3", "runRate": 9.11 },
+  "commentary": null, "createdAt": "2026-12-23T08:00:00.000Z"
+}
+```
 
 | Status | When |
 | --- | --- |
 | 400 | Validation failed (invalid email, password shorter than 8 characters, missing name…) |
 | 401 | Missing, invalid or expired token; wrong email or password |
 | 403 | Logged in but the role is not allowed (e.g. a fan calling an admin route) |
+| 404 | Unknown match id |
 | 409 | Signup with an email that already has an account |
+| 503 | `/simulate` called while the simulator is switched off |
 
 More endpoints are added to this table as they are implemented.
 
 ## AI usage log
 
-AI tool used: **Claude Code (Claude Opus 5.5)**, as a pair-programming assistant. Every AI-assisted
-change is reviewed, run and tested before it is committed.
+I used an AI coding assistant throughout this build to draft code and tests faster. I reviewed
+every change, and nothing was committed until it passed the checks listed below.
 
-| Date | Task | What the AI did | How it was verified |
-| --- | --- | --- | --- |
-| 23 Dec | Project foundation | Proposed the repository layout and wrote the Express app, config loading, MongoDB connection, error handler and health endpoint | `npm test` (3 tests passing: health contract, JSON 404, malformed JSON → 400); started the server against local MongoDB and called `/api/health` with curl |
-| 23 Dec | Client foundation | Wrote the Vite/Tailwind setup, design tokens, app layout, fetch wrapper and server status card | `npm run build` succeeds; ran the dev server, confirmed the `/api` proxy returns `{"status":"ok"}`; checked screenshots at 390 px and 1280 px widths |
-| 23 Dec | M1 auth and roles | Wrote the User model, validators, auth service, `requireAuth`/`requireRole` middleware, demo account seeding, auth tests, and the login/signup/profile UI | `npm test` (27 tests passing, incl. role escalation, duplicate email race, forged/expired/`alg:none` tokens, fan → 403); exercised every endpoint with curl against local MongoDB and checked the stored hashes; drove the UI in headless Edge (13 checks: redirect to login, wrong password alert, login, session restore on reload, logout, duplicate signup) |
+| Date | Area | How AI helped | Key decision | How I verified it |
+| --- | --- | --- | --- | --- |
+| 23 Dec | Project setup | Drafted the Express app/startup split, config loading and error handler | One Node process for API + WebSocket + simulator, so there is a single service to deploy | 3 contract tests (health, JSON 404, malformed JSON → 400); ran the server against local MongoDB and called `/api/health` with curl |
+| 23 Dec | Client setup | Drafted the Vite/Tailwind config, theme tokens, layout and fetch wrapper | Navigation only lists pages that really exist, so there are no dead links | Production build; dev proxy check; screenshots at 390 px and 1280 px |
+| 23 Dec | Auth (M1) | Drafted the auth service, middleware, tests and login/signup/profile pages | The JWT carries only the user id and the role is read from the database on every request; admins can only be created on the server | 27 automated tests (role escalation, duplicate-email race, forged/expired/`alg:none` tokens, fan → 403); curl against local MongoDB; scripted browser run of the login, logout and signup flows |
+| 23 Dec | Simulator and scoreboard (M2) | Drafted the cricket rules engine, delivery generator, simulator loop, match API and tests | The scoreboard is never stored, only rebuilt from balls; a ball is saved before it is announced; one queue for all ticks so seq can't collide; old games pruned to fit the free database tier | 76 automated tests, incl. a hand-checked over with every extra type, innings/result rules and concurrent `/simulate` calls; broke the save-before-announce and queue logic on purpose to confirm the tests fail; ran the server, measured ~2.5 s gaps, hard-killed it and confirmed it resumed at the same score with contiguous seqs |

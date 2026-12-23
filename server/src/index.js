@@ -3,6 +3,8 @@ import { assertRequiredConfig, config } from './config/env.js';
 import { connectDatabase, disconnectDatabase, ensureIndexes } from './config/database.js';
 import { createApp } from './app.js';
 import { ensureDemoUsers } from './services/demoUsers.service.js';
+import { DEMO_MATCH } from './simulator/demoMatch.js';
+import { MatchSimulator } from './simulator/matchSimulator.js';
 
 async function start() {
   assertRequiredConfig();
@@ -18,17 +20,33 @@ async function start() {
     console.log(`[auth] demo accounts ready: ${config.demoAccounts.map((a) => a.email).join(', ')}`);
   }
 
-  const app = createApp();
+  // The demo match: restored from the database, then one ball every interval, forever.
+  const simulators = new Map();
+  if (config.simulatorEnabled) {
+    const demoSimulator = new MatchSimulator({ match: DEMO_MATCH, intervalMs: config.simulatorIntervalMs });
+    await demoSimulator.init();
+    simulators.set(DEMO_MATCH.id, demoSimulator);
+  }
+
+  const app = createApp({ simulators });
   // We create the HTTP server ourselves (instead of app.listen) so the WebSocket
   // server can later share the same port by attaching to this server.
   const server = http.createServer(app);
 
   server.listen(config.port, () => {
     console.log(`[http] Krikbuzz Live API listening on port ${config.port}`);
+    for (const simulator of simulators.values()) {
+      simulator.start();
+      console.log(
+        `[simulator] ${simulator.match.id}: game ${simulator.scoreboard.game}, last seq ${simulator.lastSeq}, ` +
+          `one ball every ${simulator.intervalMs} ms`,
+      );
+    }
   });
 
   async function shutdown(signal) {
     console.log(`[server] ${signal} received, shutting down`);
+    await Promise.all([...simulators.values()].map((simulator) => simulator.stop()));
     server.close();
     await disconnectDatabase();
     process.exit(0);

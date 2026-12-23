@@ -1,0 +1,204 @@
+import { EventEmitter } from 'node:events';
+import request from 'supertest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { createApp } from '../src/app.js';
+import { ensureDemoUsers } from '../src/services/demoUsers.service.js';
+import { DEMO_MATCH } from '../src/simulator/demoMatch.js';
+import { MatchSimulator } from '../src/simulator/matchSimulator.js';
+import { clearTestDatabase, startTestDatabase, stopTestDatabase } from './helpers/testDatabase.js';
+import { createSeededRandom } from './helpers/seededRandom.js';
+
+let simulator;
+let app;
+
+beforeAll(startTestDatabase);
+afterAll(stopTestDatabase);
+
+beforeEach(async () => {
+  await clearTestDatabase();
+  // Not started: tests bowl deliveries explicitly so they know exactly what exists.
+  simulator = new MatchSimulator({ match: DEMO_MATCH, random: createSeededRandom(99), events: new EventEmitter() });
+  await simulator.init();
+  app = createApp({ simulators: new Map([['demo', simulator]]) });
+});
+
+async function bowl(count) {
+  for (let i = 0; i < count; i += 1) await simulator.simulateNextBall();
+}
+
+describe('GET /api/matches', () => {
+  it('lists the demo match with its latest score', async () => {
+    await bowl(8);
+    const response = await request(app).get('/api/matches');
+
+    expect(response.status).toBe(200);
+    expect(response.body.matches).toHaveLength(1);
+    expect(response.body.matches[0]).toMatchObject({
+      id: 'demo',
+      status: 'live',
+      teams: [
+        { code: 'BLZ', name: 'Bengaluru Blazers' },
+        { code: 'KOC', name: 'Kolkata Comets' },
+      ],
+      latest: { seq: 8, game: 1, innings: 1 },
+    });
+  });
+
+  it('works before the first ball is bowled', async () => {
+    const response = await request(app).get('/api/matches');
+    expect(response.status).toBe(200);
+    expect(response.body.matches[0].latest).toBeNull();
+  });
+});
+
+describe('GET /api/matches/:id', () => {
+  it('returns a scoreboard calculated from the stored balls', async () => {
+    await bowl(14);
+    const response = await request(app).get('/api/matches/demo');
+
+    expect(response.status).toBe(200);
+    expect(response.body.match.id).toBe('demo');
+    expect(response.body.scoreboard).toEqual(JSON.parse(JSON.stringify(simulator.scoreboard)));
+    expect(response.body.recentBalls.map((b) => b.seq)).toEqual([3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]);
+  });
+
+  it('returns 404 for an unknown match', async () => {
+    const response = await request(app).get('/api/matches/not-a-match');
+    expect(response.status).toBe(404);
+  });
+});
+
+describe('GET /api/matches/:id/balls?since=<seq>', () => {
+  beforeEach(() => bowl(10));
+
+  it('returns every ball after `since`, in ascending seq order', async () => {
+    const response = await request(app).get('/api/matches/demo/balls?since=4');
+
+    expect(response.status).toBe(200);
+    expect(response.body.balls.map((b) => b.seq)).toEqual([5, 6, 7, 8, 9, 10]);
+  });
+
+  it('returns all balls when `since` is 0 or missing', async () => {
+    const withZero = await request(app).get('/api/matches/demo/balls?since=0');
+    const withoutSince = await request(app).get('/api/matches/demo/balls');
+
+    expect(withZero.body.balls).toHaveLength(10);
+    expect(withoutSince.body.balls).toEqual(withZero.body.balls);
+  });
+
+  it('returns an empty list when the client is already up to date', async () => {
+    const response = await request(app).get('/api/matches/demo/balls?since=10');
+    expect(response.status).toBe(200);
+    expect(response.body).toEqual({ balls: [] });
+  });
+
+  it('includes everything needed to rebuild the scoreboard in each ball', async () => {
+    const response = await request(app).get('/api/matches/demo/balls?since=0');
+    expect(Object.keys(response.body.balls[0]).sort()).toEqual(
+      [
+        'ball',
+        'batter',
+        'battingTeam',
+        'bowler',
+        'bowlingTeam',
+        'commentary',
+        'createdAt',
+        'dismissedBatter',
+        'extraType',
+        'extras',
+        'freeHit',
+        'game',
+        'innings',
+        'matchId',
+        'nonStriker',
+        'over',
+        'runs',
+        'scoreAfter',
+        'seq',
+        'wicket',
+        'wicketType',
+      ].sort(),
+    );
+  });
+
+  it.each(['-1', 'abc', '1.5'])('rejects since=%s with 400', async (since) => {
+    const response = await request(app).get(`/api/matches/demo/balls?since=${since}`);
+    expect(response.status).toBe(400);
+  });
+
+  it('returns 404 for an unknown match', async () => {
+    const response = await request(app).get('/api/matches/nope/balls?since=0');
+    expect(response.status).toBe(404);
+  });
+});
+
+describe('POST /api/matches/:id/simulate (admin only)', () => {
+  const admin = { name: 'Demo Admin', email: 'admin@example.com', password: 'admin-pass-123', role: 'admin' };
+
+  async function tokenFor(email, password) {
+    const response = await request(app).post('/api/auth/login').send({ email, password });
+    return response.body.token;
+  }
+
+  it('lets an admin bowl extra deliveries immediately', async () => {
+    await ensureDemoUsers([admin]);
+    const token = await tokenFor(admin.email, admin.password);
+
+    const response = await request(app)
+      .post('/api/matches/demo/simulate')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ count: 3 });
+
+    expect(response.status).toBe(201);
+    expect(response.body.balls.map((b) => b.seq)).toEqual([1, 2, 3]);
+  });
+
+  it('bowls one delivery when no body is sent', async () => {
+    await ensureDemoUsers([admin]);
+    const token = await tokenFor(admin.email, admin.password);
+
+    const response = await request(app).post('/api/matches/demo/simulate').set('Authorization', `Bearer ${token}`);
+
+    expect(response.status).toBe(201);
+    expect(response.body.balls).toHaveLength(1);
+  });
+
+  it('forbids fans (403) and anonymous users (401)', async () => {
+    const signup = await request(app)
+      .post('/api/auth/signup')
+      .send({ name: 'Fan', email: 'fan@example.com', password: 'fan-pass-123' });
+
+    const asFan = await request(app)
+      .post('/api/matches/demo/simulate')
+      .set('Authorization', `Bearer ${signup.body.token}`)
+      .send({});
+    const anonymous = await request(app).post('/api/matches/demo/simulate').send({});
+
+    expect(asFan.status).toBe(403);
+    expect(anonymous.status).toBe(401);
+  });
+
+  it.each([0, 13, 'three'])('rejects count=%s with 400', async (count) => {
+    await ensureDemoUsers([admin]);
+    const token = await tokenFor(admin.email, admin.password);
+
+    const response = await request(app)
+      .post('/api/matches/demo/simulate')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ count });
+
+    expect(response.status).toBe(400);
+  });
+
+  it('returns 404 for an unknown match', async () => {
+    await ensureDemoUsers([admin]);
+    const token = await tokenFor(admin.email, admin.password);
+
+    const response = await request(app)
+      .post('/api/matches/nope/simulate')
+      .set('Authorization', `Bearer ${token}`)
+      .send({});
+
+    expect(response.status).toBe(404);
+  });
+});

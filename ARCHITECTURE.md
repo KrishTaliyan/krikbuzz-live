@@ -33,7 +33,7 @@ flowchart LR
 
 The REST API, WebSocket hub and simulator run in **one Node.js process** that shares one HTTP
 server and port. That keeps deployment simple (one persistent service) while the code stays split
-into separate modules. Scaling to more than one process is covered in section 6.
+into separate modules. Scaling to more than one process is covered in section 8.
 
 ## 2. Responsibilities
 
@@ -45,7 +45,7 @@ into separate modules. Scaling to more than one process is covered in section 6.
 | `server/src/services` | Business logic: auth, scoring, predictions, chat, AI calls |
 | `server/src/models` | Mongoose schemas and the indexes that enforce data rules |
 | `server/src/middleware` | Cross-cutting concerns: errors, authentication, validation |
-| `server/src/simulator` | Generates deliveries for the `demo` match _(planned)_ |
+| `server/src/simulator` | Generates, stores and announces deliveries for the `demo` match |
 | `server/src/websocket` | Connection registry, fan-out and reconnect replay _(planned)_ |
 
 ## 3. Request handling (implemented)
@@ -102,18 +102,72 @@ protected request.
 | Collection | Fields | Indexes and rules |
 | --- | --- | --- |
 | `users` | `name`, `email`, `passwordHash` (never selected by default), `role` (`fan` \| `admin`), timestamps | **unique** `email` (stored lower-case), so two concurrent signups with the same email cannot both succeed |
-| `balls` | _planned (M2)_ | unique `(matchId, seq)` |
+| `balls` | `matchId`, `seq`, `game`, `innings`, `over` (0-based), `ball` (1–6), `battingTeam`, `bowlingTeam`, `batter`, `nonStriker`, `bowler`, `runs` (off the bat), `extras`, `extraType` (`wide` \| `noball` \| `bye` \| `legbye` \| null), `wicket`, `wicketType`, `dismissedBatter`, `freeHit`, `scoreAfter` {runs, wickets, legalBalls, overs, runRate}, `commentary`, `createdAt` | **unique** `(matchId, seq)`: the database refuses a reused seq; `(matchId, game, seq)` for loading one game in order |
 | `predictions` | _planned (M4)_ | unique `(matchId, userId, innings, over)` |
 | `chatmessages` | _planned (M5)_ | `(matchId, createdAt)` |
 
 `ensureIndexes()` builds every model's indexes at startup, before the server accepts traffic, so the
 database-level rules hold from the first request.
 
-## 6. Real-time delivery and reconnect replay _(planned)_
+## 6. Ball simulator and scoreboard (implemented)
 
-## 7. Scaling strategy _(planned)_
+```mermaid
+flowchart LR
+    T[Timer every 2.5 s] --> Q[One queue]
+    A[Admin POST /simulate] --> Q
+    Q --> N[describeNextDelivery<br/>who bats, who bowls, over.ball]
+    N --> G[generateOutcome<br/>random runs / extras / wicket]
+    G --> C[applyBall on a copy<br/>→ scoreAfter]
+    C --> S[(1. Ball.create)]
+    S --> E[2. emit 'ball']
+    E --> WS[WebSocket hub, AI commentary]
+```
 
-## 8. Security considerations
+**The scoreboard is never stored.** `services/scoreboard.service.js` is a small rules engine:
+`applyBall(scoreboard, ball)` applies one delivery, and `buildScoreboard(balls)` replays a game's
+stored balls through it in seq order. The API and the simulator use the same functions, so the score
+on screen, the score in the database and the simulator's idea of "who bats next" cannot disagree.
+
+Cricket rules it implements (each covered by a unit test with hand-checked numbers):
+
+- Wides and no-balls are not legal deliveries: they add to the total but not to the over count.
+  Overs and run rate use legal balls only (`overs = floor(legal / 6) + "." + legal % 6`,
+  `runRate = runs × 6 / legal`).
+- Team total = runs off the bat + all extras. Batters get only runs off the bat; a no-ball counts as
+  a ball faced, a wide does not. Bowlers are charged for wides and no-balls but not byes or leg byes;
+  run outs are not credited to the bowler.
+- Strike changes on odd runs actually run and at the end of every over. A free hit follows a no-ball
+  (and survives a wide); no wicket can fall on it.
+- Five bowlers rotate, so each bowls 4 overs and nobody bowls two in a row.
+- An innings ends at 10 wickets or 20 overs; the chase ends as soon as the target is passed.
+  The result is "won by N wickets", "won by N runs" or "Match tied".
+
+**The simulator** (`simulator/matchSimulator.js`) guarantees:
+
+1. **Store before announce.** A ball is emitted only after `Ball.create` succeeds, so anything a fan
+   has seen can always be replayed from MongoDB.
+2. **One writer, strictly ordered seq.** The timer and the admin endpoint push ticks onto one promise
+   queue, so ticks never overlap and seq goes 1, 2, 3… with no gaps or repeats. The unique
+   `(matchId, seq)` index is the last line of defence.
+3. **Failure-safe.** The next state is calculated on a copy; if saving fails, nothing advances and the
+   next tick retries the same seq.
+4. **Restart-safe.** On startup it reloads the latest game's balls and rebuilds the scoreboard, so a
+   crash or redeploy continues the same match (tested by hard-killing the server).
+5. **At least one ball every 3 s.** The interval is 2.5 s and the time a tick takes is subtracted
+   from the wait, so gaps stay near 2.5 s instead of drifting.
+6. **Loops forever.** When a game ends the next tick starts game N+1 (teams alternate batting first).
+   `seq` keeps increasing across games.
+
+**Storage is bounded.** At one ball every 2.5 s the demo produces about 35,000 balls a day. Running
+until 31 Jan would outgrow MongoDB Atlas's 512 MB free tier, so when game N+1 starts the simulator
+deletes games older than N. At most about two games (~520 balls) are stored at any time. A fan who
+reconnects after more than a full game away receives every ball that is still available.
+
+## 7. Real-time delivery and reconnect replay _(planned)_
+
+## 8. Scaling strategy _(planned)_
+
+## 9. Security considerations
 
 - Secrets (`MONGODB_URI`, `JWT_SECRET`, AI keys) live only in environment variables; `.env` files
   are git-ignored and only `.env.example` templates are committed.
@@ -124,7 +178,7 @@ database-level rules hold from the first request.
 - Known gap: there is no login attempt throttling yet. It must not block the challenge's load test,
   which may sign up many users from one IP, so it will be keyed by email and count failures only.
 
-## 9. Technical trade-offs
+## 10. Technical trade-offs
 
 | Decision | Why | Cost |
 | --- | --- | --- |
@@ -134,3 +188,7 @@ database-level rules hold from the first request.
 | Role looked up from MongoDB on every authenticated request | Role changes and deletions apply instantly; the token never carries authority | One indexed `findById` per request |
 | JWT in `localStorage` (not an httpOnly cookie) | Matches the required bearer-token contract; no CSRF exposure | A successful XSS could read the token. Mitigated by React's escaping and no raw HTML rendering |
 | React Router 7.18 instead of 8.x | v8 requires Node ≥ 22.22; v7 is stable and has the same declarative API | Not on the newest major |
+| Scoreboard rebuilt from balls instead of stored totals | One source of truth; impossible for totals to drift from the deliveries | Replays up to ~260 balls per request (well under a millisecond of work) |
+| `scoreAfter` snapshot stored on each ball | Any single ball, live or replayed, carries the current score, so clients never need the full history | Small duplication, written once by the same rules engine |
+| Keep only the current and previous game | Storage stays bounded on the 512 MB Atlas free tier, and replay responses stay small | A fan away for more than a full game (~11 min) cannot replay the oldest balls |
+| Teams and players defined in code (`demoMatch.js`), not a `matches` collection | Only one always-live match is required | Adding real fixtures later would need a collection and an admin API |

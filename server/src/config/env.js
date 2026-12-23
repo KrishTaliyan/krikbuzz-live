@@ -42,6 +42,9 @@ export const config = {
   // Browser origins allowed to call the API (the Vercel URL in production).
   clientOrigins: splitList(process.env.CLIENT_ORIGIN ?? 'http://localhost:5173'),
   demoAccounts: readDemoAccounts(),
+  // The brief requires at least one ball every 3 s; 2.5 s leaves a safety margin for timer jitter.
+  simulatorEnabled: process.env.SIMULATOR_ENABLED !== 'false',
+  simulatorIntervalMs: Number(process.env.SIMULATOR_INTERVAL_MS ?? 2500),
 };
 
 // Called once at startup. Failing fast with a clear message is better than
