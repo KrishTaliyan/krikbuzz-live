@@ -119,6 +119,52 @@ describe('MatchSimulator', () => {
     expect(retried.seq).toBe(6);
   });
 
+  it('announces a ball whose save went through but reported an error, so live fans never skip it', async () => {
+    const simulator = createSimulator();
+    await simulator.init();
+    const announced = [];
+    simulator.events.on('ball', (ball) => announced.push(ball.seq));
+    await simulate(simulator, 5);
+
+    // The database stores ball 6, but the reply is lost (e.g. a network drop during maintenance).
+    const realCreate = Ball.create.bind(Ball);
+    vi.spyOn(Ball, 'create').mockImplementationOnce(async (doc) => {
+      await realCreate(doc);
+      throw new Error('connection reset');
+    });
+    await expect(simulator.simulateNextBall()).rejects.toThrow('connection reset');
+    expect(announced).toEqual([1, 2, 3, 4, 5]);
+
+    // The retry collides with the stored ball 6, then announces that stored ball instead.
+    const recovered = await simulator.simulateNextBall();
+    const stored = await Ball.findOne({ matchId: 'demo', seq: 6 }).lean();
+    expect(recovered.seq).toBe(6);
+    expect(recovered.runs).toBe(stored.runs);
+    expect(announced).toEqual([1, 2, 3, 4, 5, 6]);
+    expect(simulator.lastSeq).toBe(6);
+
+    await simulate(simulator, 2);
+    expect(announced).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
+    expect(await Ball.countDocuments()).toBe(8);
+  });
+
+  it('measures how long the match has gone without progress', async () => {
+    const simulator = createSimulator({ intervalMs: 60_000 });
+    await simulator.init();
+    await simulate(simulator, 1);
+    const savedAt = simulator.lastBallAt;
+    expect(simulator.msSinceProgress(savedAt + 5000)).toBe(5000);
+
+    // After a restart the last stored ball may be hours old; starting the timer counts as progress,
+    // so a freshly started server is never reported as stuck.
+    const restarted = createSimulator({ intervalMs: 60_000 });
+    await restarted.init();
+    restarted.start();
+    expect(restarted.msSinceProgress(savedAt + 3_600_000)).toBeLessThan(3_600_000);
+    expect(restarted.msSinceProgress()).toBeLessThan(1000);
+    await restarted.stop();
+  });
+
   it('loops into new games forever and deletes games older than the previous one', async () => {
     const simulator = createSimulator({ match: ONE_OVER_MATCH });
     await simulator.init();

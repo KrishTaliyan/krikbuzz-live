@@ -13,7 +13,8 @@
     "start": "node --env-file-if-exists=.env src/index.js",
     "test": "vitest run",
     "test:watch": "vitest",
-    "loadtest": "node scripts/wsLoadTest.js"
+    "loadtest": "node scripts/wsLoadTest.js",
+    "soak": "node --expose-gc scripts/soakTest.js"
   },
   "dependencies": {
     "bcrypt": "^6.0.0",

@@ -19,6 +19,9 @@ const MONGO_DUPLICATE_KEY = 11000;
 // - Ticks never overlap (timer and admin requests share one queue), so seq numbers are
 //   assigned strictly one after another. The unique (matchId, seq) index is the last line of defence.
 // - If saving fails, the in-memory state is not advanced: the next tick retries the same seq.
+// - If a save succeeded but its reply was lost (e.g. a network drop during database maintenance),
+//   the retry hits the unique index; the simulator then reloads from the database and announces
+//   the stored ball it never announced, so live fans do not skip it.
 export class MatchSimulator {
   constructor({ match, intervalMs = 2500, random = Math.random, events = matchEvents, keepFinishedGames = 1 }) {
     this.match = match;
@@ -29,6 +32,8 @@ export class MatchSimulator {
     this.keepFinishedGames = keepFinishedGames;
     this.scoreboard = null;
     this.lastSeq = 0;
+    this.lastBallAt = null; // time the newest stored ball was created (ms)
+    this.startedAt = null; // time start() was called (ms)
     this.queue = Promise.resolve();
     this.running = false;
     this.timer = null;
@@ -39,11 +44,13 @@ export class MatchSimulator {
     const lastBall = await Ball.findOne({ matchId: this.match.id }).sort({ seq: -1 }).lean();
     if (!lastBall) {
       this.lastSeq = 0;
+      this.lastBallAt = null;
       this.scoreboard = createScoreboard(this.match, 1);
       return;
     }
     const gameBalls = await Ball.find({ matchId: this.match.id, game: lastBall.game }).sort({ seq: 1 }).lean();
     this.lastSeq = lastBall.seq;
+    this.lastBallAt = lastBall.createdAt.getTime();
     this.scoreboard = buildScoreboard(this.match, lastBall.game, gameBalls);
   }
 
@@ -76,21 +83,41 @@ export class MatchSimulator {
     try {
       saved = await Ball.create(ball); // 1. store
     } catch (error) {
-      // Another writer took this seq (e.g. a second server instance): reload from the database.
-      if (error.code === MONGO_DUPLICATE_KEY) await this.init();
-      throw error;
+      if (error.code !== MONGO_DUPLICATE_KEY) throw error;
+      return this.recoverStoredBalls(error);
     }
 
     this.scoreboard = nextScoreboard;
     this.lastSeq = saved.seq;
+    this.lastBallAt = saved.createdAt.getTime();
     const ballDto = toBallDto(saved);
     this.events.emit('ball', ballDto); // 2. announce
     return ballDto;
   }
 
+  // The database already has this seq: an earlier save went through even though it reported an
+  // error. Reload the true state, then announce every stored ball this simulator never announced.
+  // (Announcing a ball twice is harmless: the hub never sends a fan the same seq twice.)
+  async recoverStoredBalls(duplicateError) {
+    const lastAnnouncedSeq = this.lastSeq;
+    await this.init();
+    const unannounced = await Ball.find({ matchId: this.match.id, seq: { $gt: lastAnnouncedSeq } }).sort({ seq: 1 });
+    if (unannounced.length === 0) throw duplicateError;
+    console.warn(`[simulator] ${this.match.id}: recovered ${unannounced.length} stored ball(s) after seq ${lastAnnouncedSeq}`);
+    const recovered = unannounced.map(toBallDto);
+    for (const ballDto of recovered) this.events.emit('ball', ballDto);
+    return recovered.at(-1);
+  }
+
+  // How long since the match last moved forward (a stored ball, or the timer starting).
+  // A running match that stops moving while the database is reachable is stuck.
+  msSinceProgress(now = Date.now()) {
+    return now - Math.max(this.lastBallAt ?? 0, this.startedAt ?? 0);
+  }
+
   async startNextGame() {
     const nextGame = this.scoreboard.game + 1;
-    // The demo match loops forever (~28,000 balls a day), so old games are deleted to keep
+    // The demo match loops forever (~34,000 balls a day at 2.5 s), so old games are deleted to keep
     // storage bounded (MongoDB Atlas free tier is 512 MB). The just-finished game is kept so
     // fans who reconnect across the game change can still replay it.
     const oldestGameToKeep = nextGame - this.keepFinishedGames;
@@ -101,6 +128,7 @@ export class MatchSimulator {
   start() {
     if (this.running) return;
     this.running = true;
+    this.startedAt = Date.now();
 
     const loop = async () => {
       if (!this.running) return;

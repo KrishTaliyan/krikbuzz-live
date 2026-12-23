@@ -3,6 +3,8 @@ import request from 'supertest';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { createApp } from '../src/app.js';
 import { ensureDemoUsers } from '../src/services/demoUsers.service.js';
+import { Ball } from '../src/models/Ball.js';
+import { dropDeletedGameFragment } from '../src/services/match.service.js';
 import { DEMO_MATCH } from '../src/simulator/demoMatch.js';
 import { MatchSimulator } from '../src/simulator/matchSimulator.js';
 import { clearTestDatabase, startTestDatabase, stopTestDatabase } from './helpers/testDatabase.js';
@@ -84,6 +86,16 @@ describe('GET /api/matches/:id/balls?since=<seq>', () => {
 
     expect(withZero.body.balls).toHaveLength(10);
     expect(withoutSince.body.balls).toEqual(withZero.body.balls);
+  });
+
+  it('never returns a list with a gap inside it, even if an old game is deleted mid-read', async () => {
+    // Simulates what a read sees when the balls before seq 7 are deleted while it is in progress:
+    // only the unbroken run up to the newest ball is returned.
+    await Ball.deleteMany({ matchId: 'demo', seq: { $gte: 3, $lte: 6 } });
+
+    const response = await request(app).get('/api/matches/demo/balls?since=0');
+
+    expect(response.body.balls.map((b) => b.seq)).toEqual([7, 8, 9, 10]);
   });
 
   it('returns an empty list when the client is already up to date', async () => {
@@ -200,5 +212,19 @@ describe('POST /api/matches/:id/simulate (admin only)', () => {
       .send({});
 
     expect(response.status).toBe(404);
+  });
+});
+
+describe('dropDeletedGameFragment', () => {
+  const seqs = (list) => list.map((seq) => ({ seq }));
+
+  it('keeps an unbroken run as it is', () => {
+    expect(dropDeletedGameFragment(seqs([4, 5, 6]))).toEqual(seqs([4, 5, 6]));
+    expect(dropDeletedGameFragment([])).toEqual([]);
+    expect(dropDeletedGameFragment(seqs([9]))).toEqual(seqs([9]));
+  });
+
+  it('keeps only the run after the last gap', () => {
+    expect(dropDeletedGameFragment(seqs([1, 2, 5, 6, 9, 10, 11]))).toEqual(seqs([9, 10, 11]));
   });
 });

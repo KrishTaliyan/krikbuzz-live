@@ -7,8 +7,19 @@ export async function connectDatabase(uri) {
   await mongoose.connect(uri, {
     // Fail within 10 s if the database cannot be reached, instead of hanging.
     serverSelectionTimeoutMS: 10_000,
+    // Without this a query on a half-open connection can wait forever and freeze the match.
+    // Every query here takes milliseconds, so 45 s only ever cuts off a dead connection.
+    socketTimeoutMS: 45_000,
   });
   return mongoose.connection;
+}
+
+// Logs connection changes after startup (the driver reconnects by itself), so the hosting
+// logs show when and for how long the database was unreachable.
+export function logDatabaseEvents(connection = mongoose.connection) {
+  connection.on('disconnected', () => console.warn('[db] disconnected from MongoDB, reconnecting…'));
+  connection.on('reconnected', () => console.log('[db] reconnected to MongoDB'));
+  connection.on('error', (error) => console.error('[db] connection error:', error.message));
 }
 
 // Builds the indexes declared in every registered model (e.g. the unique email index) and

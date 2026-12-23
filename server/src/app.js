@@ -8,9 +8,11 @@ import { errorHandler, notFound } from './middleware/errorHandler.js';
 // Builds the Express app without starting a server or connecting to the database.
 // Keeping this separate from index.js lets tests call the routes with Supertest.
 // `simulators` maps matchId → running MatchSimulator (used by the admin /simulate route).
-export function createApp({ simulators = new Map() } = {}) {
+// `hub` is the WebSocket hub; index.js sets it once the HTTP server exists (used by /api/status).
+export function createApp({ simulators = new Map(), hub = null } = {}) {
   const app = express();
   app.locals.simulators = simulators;
+  app.locals.hub = hub;
 
   // Standard security headers. The API is called from a different origin (the Vercel
   // frontend), so responses must be readable cross-origin.

@@ -71,7 +71,18 @@ export async function getMatchWithScoreboard(matchId) {
 export async function getBallsSince(matchId, since) {
   getMatchOrThrow(matchId);
   const balls = await Ball.find({ matchId, seq: { $gt: since } }).sort({ seq: 1 }).lean();
-  return balls.map(toBallDto);
+  return dropDeletedGameFragment(balls).map(toBallDto);
+}
+
+// Stored seqs are always contiguous, so a gap inside one read means an old game was deleted
+// while the read was in progress (MongoDB returns large results in batches). The balls before the
+// gap belong to that deleted game: return only the unbroken run up to the newest ball, exactly
+// what the same request a moment later would get, so a replay never jumps inside its own results.
+export function dropDeletedGameFragment(balls) {
+  for (let i = balls.length - 1; i > 0; i -= 1) {
+    if (balls[i].seq !== balls[i - 1].seq + 1) return balls.slice(i);
+  }
+  return balls;
 }
 
 // Admin: bowl `count` deliveries immediately (in addition to the automatic ones).

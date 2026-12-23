@@ -1,8 +1,9 @@
 import http from 'node:http';
 import { assertRequiredConfig, config } from './config/env.js';
-import { connectDatabase, disconnectDatabase, ensureIndexes } from './config/database.js';
+import { connectDatabase, disconnectDatabase, ensureIndexes, logDatabaseEvents } from './config/database.js';
 import { createApp } from './app.js';
 import { ensureDemoUsers } from './services/demoUsers.service.js';
+import { findStalledSimulators, isDatabaseConnected, STUCK_AFTER_MS } from './services/status.service.js';
 import { DEMO_MATCH } from './simulator/demoMatch.js';
 import { MatchSimulator } from './simulator/matchSimulator.js';
 import { MatchHub } from './websocket/matchHub.js';
@@ -11,6 +12,7 @@ async function start() {
   assertRequiredConfig();
 
   await connectDatabase(config.mongodbUri);
+  logDatabaseEvents();
   // The imports at the top of this file load every route, service and therefore every
   // Mongoose model, so ensureIndexes() sees all of them.
   await ensureIndexes();
@@ -35,6 +37,7 @@ async function start() {
   const server = http.createServer(app);
   const hub = new MatchHub();
   hub.attach(server);
+  app.locals.hub = hub;
 
   server.listen(config.port, () => {
     console.log(`[http] Krikbuzz Live API listening on port ${config.port}`);
@@ -47,7 +50,20 @@ async function start() {
     }
   });
 
+  // Last line of defence for running unattended: if the database is reachable but the match has
+  // not moved for 2 minutes, something is stuck. Exit so the host restarts the server; the
+  // simulator then resumes from MongoDB and fans reconnect and replay what they missed.
+  const watchdog = setInterval(() => {
+    if (!isDatabaseConnected()) return; // a database outage is waited out, not "fixed" by restarting
+    const stalled = findStalledSimulators(simulators, { limitMs: STUCK_AFTER_MS });
+    if (stalled.length === 0) return;
+    console.error(`[watchdog] ${stalled.map((s) => s.match.id).join(', ')} stuck for over 2 minutes, restarting`);
+    process.exit(1);
+  }, 30_000);
+  watchdog.unref();
+
   async function shutdown(signal) {
+    clearInterval(watchdog);
     console.log(`[server] ${signal} received, shutting down`);
     await Promise.all([...simulators.values()].map((simulator) => simulator.stop()));
     hub.close();

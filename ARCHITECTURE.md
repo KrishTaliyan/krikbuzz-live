@@ -150,7 +150,9 @@ Cricket rules it implements (each covered by a unit test with hand-checked numbe
    queue, so ticks never overlap and seq goes 1, 2, 3… with no gaps or repeats. The unique
    `(matchId, seq)` index is the last line of defence.
 3. **Failure-safe.** The next state is calculated on a copy; if saving fails, nothing advances and the
-   next tick retries the same seq.
+   next tick retries the same seq. If a save actually succeeded but its reply was lost (a network drop
+   during database maintenance), the retry hits the unique index; the simulator then reloads from
+   MongoDB and announces the stored ball it never announced, so live fans do not skip it.
 4. **Restart-safe.** On startup it reloads the latest game's balls and rebuilds the scoreboard, so a
    crash or redeploy continues the same match (tested by hard-killing the server).
 5. **At least one ball every 3 s.** The interval is 2.5 s and the time a tick takes is subtracted
@@ -162,6 +164,11 @@ Cricket rules it implements (each covered by a unit test with hand-checked numbe
 until 31 Jan would outgrow MongoDB Atlas's 512 MB free tier, so when game N+1 starts the simulator
 deletes games older than N. At most about two games (~520 balls) are stored at any time. A fan who
 reconnects after more than a full game away receives every ball that is still available.
+
+MongoDB returns a large result in batches, so a replay that starts in the oldest stored game can
+overlap the moment that game is deleted. Stored seqs are always contiguous, so a gap inside one read
+can only mean this happened; `getBallsSince` then returns only the unbroken run up to the newest ball
+(exactly what the same request a moment later would return). The soak test found this case.
 
 ## 7. Real-time delivery and reconnect replay (implemented)
 
@@ -299,3 +306,24 @@ matched the server's stored balls exactly, with no gaps or duplicates.
 | Keep only the current and previous game | Storage stays bounded on the 512 MB Atlas free tier, and replay responses stay small | A fan away for more than a full game (~11 min) cannot replay the oldest balls |
 | Teams and players defined in code (`demoMatch.js`), not a `matches` collection | Only one always-live match is required | Adding real fixtures later would need a collection and an admin API |
 | Render free plan kept awake by an uptime pinger, instead of a paid always-on instance | Free, as the challenge requires, and supports WebSockets | A Render restart drops every socket (clients reconnect and replay); if the pinger stops, the server sleeps after 15 min and the match pauses |
+
+## 11. Running unattended until 31 Jan
+
+The live link has to keep working, without anyone watching it, for about five weeks after
+submission. What could stop it, and what handles each case:
+
+| Risk | What handles it |
+| --- | --- |
+| Render's free plan sleeps after 15 min without inbound traffic | UptimeRobot calls `/api/status` every 5 min. Render's 750 free hours a month cover exactly one always-on service (31 × 24 = 744 h), so it is the only free service in the workspace |
+| Render restarts or redeploys the server | The simulator resumes from MongoDB (same score, next seq); clients reconnect with their last seq and replay what they missed |
+| A short database outage or failover | Each failed tick leaves the state untouched and the next one retries; the driver reconnects by itself; disconnects and reconnects are logged |
+| A save that succeeded but reported an error | The simulator announces the recovered ball (section 6), so live fans never skip it |
+| A query hanging on a half-open connection | `socketTimeoutMS: 45000` turns it into an error instead of a frozen match |
+| The match loop stuck for any other reason | A watchdog checks every 30 s; if the database is reachable but no ball for 2 min, the process exits and Render restarts it. A database outage is waited out instead, since restarting would not help |
+| A stalled match on a server that still answers | `/api/status` returns 503 when the last ball is over 15 s old, so the uptime monitor emails an alert |
+| Storage filling up | Only the current and previous games are kept (~520 balls). Predictions and chat (M4, M5) will be pruned the same way |
+| Memory slowly leaking | Soak test: 150 games (about a day of balls) with 27,000+ fan sessions; heap stayed flat (22.6 → 22.8 MB) and no connection was left behind |
+| A broken commit reaching the live link | GitHub Actions runs the tests and the client build on every push; Render deploys only after they pass (`autoDeployTrigger: checksPass`) |
+
+`/api/health` stays exactly `{ "status": "ok" }` because the challenge's tests depend on that shape;
+the richer checks live on `/api/status`.
