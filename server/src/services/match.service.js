@@ -6,8 +6,12 @@ import { buildScoreboard, createScoreboard } from './scoreboard.service.js';
 // Matches the server knows about. Today that is only the always-live demo match.
 const MATCHES = new Map([[DEMO_MATCH.id, DEMO_MATCH]]);
 
+export function findMatch(matchId) {
+  return MATCHES.get(matchId) ?? null;
+}
+
 export function getMatchOrThrow(matchId) {
-  const match = MATCHES.get(matchId);
+  const match = findMatch(matchId);
   if (!match) throw new HttpError(404, `Match not found: ${matchId}`);
   return match;
 }

@@ -70,7 +70,7 @@ export class MatchSimulator {
 
     // Work out the new state on a copy, so a failed save leaves the real state untouched.
     const nextScoreboard = applyBall(structuredClone(this.scoreboard), ball);
-    ball.scoreAfter = inningsSnapshot(nextScoreboard, ball.innings);
+    ball.scoreAfter = inningsSnapshot(nextScoreboard, ball.innings, ball.bowler);
 
     let saved;
     try {

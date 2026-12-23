@@ -5,6 +5,7 @@ import { createApp } from './app.js';
 import { ensureDemoUsers } from './services/demoUsers.service.js';
 import { DEMO_MATCH } from './simulator/demoMatch.js';
 import { MatchSimulator } from './simulator/matchSimulator.js';
+import { MatchHub } from './websocket/matchHub.js';
 
 async function start() {
   assertRequiredConfig();
@@ -30,8 +31,10 @@ async function start() {
 
   const app = createApp({ simulators });
   // We create the HTTP server ourselves (instead of app.listen) so the WebSocket
-  // server can later share the same port by attaching to this server.
+  // hub can share the same port: ws://<host>/ws upgrades on this server.
   const server = http.createServer(app);
+  const hub = new MatchHub();
+  hub.attach(server);
 
   server.listen(config.port, () => {
     console.log(`[http] Krikbuzz Live API listening on port ${config.port}`);
@@ -47,6 +50,7 @@ async function start() {
   async function shutdown(signal) {
     console.log(`[server] ${signal} received, shutting down`);
     await Promise.all([...simulators.values()].map((simulator) => simulator.stop()));
+    hub.close();
     server.close();
     await disconnectDatabase();
     process.exit(0);

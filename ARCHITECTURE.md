@@ -46,7 +46,7 @@ into separate modules. Scaling to more than one process is covered in section 8.
 | `server/src/models` | Mongoose schemas and the indexes that enforce data rules |
 | `server/src/middleware` | Cross-cutting concerns: errors, authentication, validation |
 | `server/src/simulator` | Generates, stores and announces deliveries for the `demo` match |
-| `server/src/websocket` | Connection registry, fan-out and reconnect replay _(planned)_ |
+| `server/src/websocket` | Connection registry, fan-out and reconnect replay |
 
 ## 3. Request handling (implemented)
 
@@ -102,7 +102,7 @@ protected request.
 | Collection | Fields | Indexes and rules |
 | --- | --- | --- |
 | `users` | `name`, `email`, `passwordHash` (never selected by default), `role` (`fan` \| `admin`), timestamps | **unique** `email` (stored lower-case), so two concurrent signups with the same email cannot both succeed |
-| `balls` | `matchId`, `seq`, `game`, `innings`, `over` (0-based), `ball` (1–6), `battingTeam`, `bowlingTeam`, `batter`, `nonStriker`, `bowler`, `runs` (off the bat), `extras`, `extraType` (`wide` \| `noball` \| `bye` \| `legbye` \| null), `wicket`, `wicketType`, `dismissedBatter`, `freeHit`, `scoreAfter` {runs, wickets, legalBalls, overs, runRate}, `commentary`, `createdAt` | **unique** `(matchId, seq)`: the database refuses a reused seq; `(matchId, game, seq)` for loading one game in order |
+| `balls` | `matchId`, `seq`, `game`, `innings`, `over` (0-based), `ball` (1–6), `battingTeam`, `bowlingTeam`, `batter`, `nonStriker`, `bowler`, `runs` (off the bat), `extras`, `extraType` (`wide` \| `noball` \| `bye` \| `legbye` \| null), `wicket`, `wicketType`, `dismissedBatter`, `freeHit`, `scoreAfter` {runs, wickets, legalBalls, overs, runRate, target, batters at the crease (striker first), bowler figures}, `commentary`, `createdAt` | **unique** `(matchId, seq)`: the database refuses a reused seq; `(matchId, game, seq)` for loading one game in order |
 | `predictions` | _planned (M4)_ | unique `(matchId, userId, innings, over)` |
 | `chatmessages` | _planned (M5)_ | `(matchId, createdAt)` |
 
@@ -163,7 +163,86 @@ until 31 Jan would outgrow MongoDB Atlas's 512 MB free tier, so when game N+1 st
 deletes games older than N. At most about two games (~520 balls) are stored at any time. A fan who
 reconnects after more than a full game away receives every ball that is still available.
 
-## 7. Real-time delivery and reconnect replay _(planned)_
+## 7. Real-time delivery and reconnect replay (implemented)
+
+`websocket/matchHub.js` shares the HTTP server's port: `GET /ws?matchId=demo&since=<seq>` upgrades
+to a WebSocket. Each match has a "room" (a `Set` of connections). When the simulator emits a ball,
+the hub serialises it **once** and writes the same string to every socket in the room.
+
+Messages from server to client:
+
+| `type` | When | Fields |
+| --- | --- | --- |
+| `ball` | Every delivery (replayed or live) | the full ball, including the integer `seq` |
+| `replay_complete` | After the missed balls have been sent | `replayed` (how many), `lastSeq` |
+| `presence` | At most every 2 s when the audience changes | `watching` (connected fans) |
+
+Only `ball` messages carry a `seq` field, so a client that orders messages by `seq` cannot be
+confused by other message types.
+
+### How a reconnecting fan gets every missed ball
+
+The client remembers the `seq` of the last ball it received and reconnects with `since=<that seq>`.
+
+```mermaid
+sequenceDiagram
+    participant F as Fan (since=100)
+    participant H as Hub
+    participant D as MongoDB
+    participant S as Simulator
+    F->>H: connect /ws?matchId=demo&since=100
+    H->>H: 1. register fan, replaying = true
+    H->>D: 2. find balls seq > 100, sorted
+    S-->>H: ball 106 (saved, then emitted)
+    H->>H: buffer ball 106 for this fan
+    D-->>H: balls 101…106
+    H->>F: 3. send 101…106 (lastSentSeq = 106)
+    H->>H: 4. drain buffer: 106 ≤ lastSentSeq → skipped
+    H->>F: replay_complete
+    H->>H: 5. replaying = false
+    S-->>H: ball 107
+    H->>F: 107 (live)
+```
+
+1. **Register first.** The fan joins the room *before* the database is read, so live balls start
+   collecting in that fan's buffer straight away.
+2. **Read the database.** Load every stored ball with `seq > since`, ascending.
+3. **Send the replay** in order.
+4. **Drain the buffer**, skipping any `seq ≤ lastSentSeq` (the ball was already in the replay).
+5. **Go live.** Steps 4 and 5 run with no `await` in between, so no ball can slip in between
+   draining and switching.
+
+**Why this can't miss a ball:** the simulator saves a ball *before* it emits it. A ball emitted
+before step 1 is already in MongoDB when step 2 runs; a ball emitted after step 1 is in the buffer.
+Every ball is in at least one of them. **Why there are no duplicates or reordering:** each connection
+tracks `lastSentSeq` and never sends a `seq` at or below it. Seq is assigned by a single writer in
+strictly increasing order, so "greater than the last one sent" is enough.
+
+The naive approach of querying the database and then subscribing loses any ball that arrives between
+the two. Tests cover both overlap cases: balls arriving before the query runs (in both the buffer and
+the result, so they must be deduplicated) and after it ran (only in the buffer, so they must be
+drained). Breaking the dedupe, the buffering or the register-first order each makes a test fail.
+
+### Protecting the server
+
+- **Slow consumers.** If more than 1 MB is waiting unsent in a fan's socket, the hub disconnects that
+  fan (close code 1013) instead of holding ever more memory. The fan's app reconnects with its last
+  seq and the replay fills the gap, so nothing is lost and one bad connection cannot slow down
+  everyone else. The same applies if more than 2,000 live balls pile up during a replay.
+- **A failed replay never goes live with a hole.** If the database read fails, the socket is closed
+  with code 1011 and the client retries.
+- **Dead connections.** A ping every 30 s; sockets that did not answer the previous ping are
+  terminated and removed from the room (phones that lose signal often never send a close frame).
+- **Input.** Clients never need to send data; incoming frames are capped at 4 KB. `matchId` and
+  `since` are validated during the upgrade (400/404 before any WebSocket is created).
+
+### Measured
+
+`npm run loadtest` (in `server/`) mirrors the challenge's test: 50 fans connect, every fan must get
+every ball in order, then 10 fans drop off, miss balls and must catch up exactly. Locally:
+server → fan p95 **13 ms**, fan-out spread max **9 ms**, max gap between balls **2.5 s**, all
+reconnecting fans caught up with no gaps or duplicates. The same script is run against the
+deployed backend with `--url wss://…`.
 
 ## 8. Scaling strategy _(planned)_
 
@@ -189,6 +268,8 @@ reconnects after more than a full game away receives every ball that is still av
 | JWT in `localStorage` (not an httpOnly cookie) | Matches the required bearer-token contract; no CSRF exposure | A successful XSS could read the token. Mitigated by React's escaping and no raw HTML rendering |
 | React Router 7.18 instead of 8.x | v8 requires Node ≥ 22.22; v7 is stable and has the same declarative API | Not on the newest major |
 | Scoreboard rebuilt from balls instead of stored totals | One source of truth; impossible for totals to drift from the deliveries | Replays up to ~260 balls per request (well under a millisecond of work) |
-| `scoreAfter` snapshot stored on each ball | Any single ball, live or replayed, carries the current score, so clients never need the full history | Small duplication, written once by the same rules engine |
+| `scoreAfter` snapshot stored on each ball | Any single ball, live or replayed, carries the current score, batters and bowler, so clients never need the full history or a second request | Small duplication, written once by the same rules engine |
+| Replay from MongoDB on every reconnect | Simple and always correct; MongoDB is the single source of truth | A reconnect storm (many fans at once) means many identical queries. An in-memory cache of recent balls is the first fix (section 8) |
+| Disconnect slow consumers instead of queueing for them | Server memory stays bounded; replay already guarantees catch-up | A fan on a very poor network reconnects more often |
 | Keep only the current and previous game | Storage stays bounded on the 512 MB Atlas free tier, and replay responses stay small | A fan away for more than a full game (~11 min) cannot replay the oldest balls |
 | Teams and players defined in code (`demoMatch.js`), not a `matches` collection | Only one always-live match is required | Adding real fixtures later would need a collection and an admin API |

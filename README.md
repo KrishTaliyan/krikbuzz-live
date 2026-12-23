@@ -37,7 +37,7 @@ a built-in ball simulator, so the app never depends on an external cricket API.
 | — | Client foundation: dark theme, responsive app shell, live server status, 404 page | ✅ Done |
 | M1 | Auth and roles: signup, login, bcrypt, JWT bearer auth, fan/admin enforced on the server, login/signup/profile pages | ✅ Done |
 | M2 | Always-live `demo` match (a ball every 2.5 s, loops forever), every delivery stored with a unique increasing `seq`, scoreboard rebuilt from stored balls (runs, wickets, legal-ball overs, run rate, extras, batters, bowlers, chase, result), admin-only `/simulate` | ✅ Done (API; the live match screen arrives with M3) |
-| M3 | WebSocket fan-out and reconnect replay | ⏳ Planned |
+| M3 | WebSocket hub `/ws?matchId=&since=`: fan-out to every fan, reconnect replay with no gaps or duplicates, slow-consumer protection, heartbeats, live audience count | ✅ Server done and load-tested (50 fans locally); live match screen in progress |
 | M4 | Over predictions and leaderboard | ⏳ Planned |
 | M5 | Fan chat with rate limit and AI moderation | ⏳ Planned |
 | M6 | AI commentary and grounded "Ask the match" | ⏳ Planned |
@@ -141,6 +141,17 @@ npm test
 Tests never touch your real database: each test file starts its own in-memory MongoDB through
 `mongodb-memory-server` (the first run downloads a MongoDB binary, so it is slower).
 
+### Realtime load test
+
+With the server running, this connects 50 WebSocket fans, checks that every fan receives every ball
+in order within 1 second, then disconnects 10 fans and checks that they catch up exactly:
+
+```bash
+cd server
+npm run loadtest                                                 # against http://localhost:4000
+npm run loadtest -- --url wss://<backend-host> --clients 50      # against the deployed backend
+```
+
 ## API
 
 All responses are JSON. Errors always have the shape `{ "error": "message", "details": [...] }`
@@ -167,10 +178,17 @@ A ball looks like this (`over` is 0-based, so `over: 4, ball: 3` is 4.3; `runs` 
 {
   "matchId": "demo", "seq": 105, "game": 1, "innings": 1, "over": 4, "ball": 3,
   "battingTeam": "Bengaluru Blazers", "bowlingTeam": "Kolkata Comets",
-  "batter": "Ishaan Rao", "nonStriker": "Aarav Menon", "bowler": "Harsh Tiwari",
+  "batter": "Ishaan Rao", "nonStriker": "Vikram Desai", "bowler": "Neel Mukherjee",
   "runs": 4, "extras": 0, "extraType": null,
   "wicket": false, "wicketType": null, "dismissedBatter": null, "freeHit": false,
-  "scoreAfter": { "runs": 41, "wickets": 1, "legalBalls": 27, "overs": "4.3", "runRate": 9.11 },
+  "scoreAfter": {
+    "runs": 41, "wickets": 1, "legalBalls": 27, "overs": "4.3", "runRate": 9.11, "target": null,
+    "batters": [
+      { "name": "Ishaan Rao", "runs": 22, "balls": 14, "fours": 3, "sixes": 1, "out": false },
+      { "name": "Vikram Desai", "runs": 9, "balls": 8, "fours": 1, "sixes": 0, "out": false }
+    ],
+    "bowler": { "name": "Neel Mukherjee", "overs": "0.3", "runs": 7, "wickets": 0 }
+  },
   "commentary": null, "createdAt": "2026-12-23T08:00:00.000Z"
 }
 ```
@@ -183,6 +201,18 @@ A ball looks like this (`over` is 0-based, so `over: 4, ball: 3` is 4.3; `runs` 
 | 404 | Unknown match id |
 | 409 | Signup with an email that already has an account |
 | 503 | `/simulate` called while the simulator is switched off |
+
+### WebSocket
+
+`ws(s)://<backend>/ws?matchId=demo&since=<seq>`
+
+- With `since`: every stored ball with `seq > since` is sent first, in order, then
+  `{ "type": "replay_complete", "replayed": n, "lastSeq": n }`, then live balls.
+- Without `since`: live balls only.
+- Every ball is `{ "type": "ball", "seq": <integer>, ...the ball fields above }`. `seq` increases by 1
+  per delivery and is never sent twice to the same connection.
+- `{ "type": "presence", "watching": n }` reports how many fans are connected.
+- Unknown match → HTTP 404 on the upgrade; missing `matchId` or invalid `since` → 400.
 
 More endpoints are added to this table as they are implemented.
 
@@ -197,3 +227,4 @@ every change, and nothing was committed until it passed the checks listed below.
 | 23 Dec | Client setup | Drafted the Vite/Tailwind config, theme tokens, layout and fetch wrapper | Navigation only lists pages that really exist, so there are no dead links | Production build; dev proxy check; screenshots at 390 px and 1280 px |
 | 23 Dec | Auth (M1) | Drafted the auth service, middleware, tests and login/signup/profile pages | The JWT carries only the user id and the role is read from the database on every request; admins can only be created on the server | 27 automated tests (role escalation, duplicate-email race, forged/expired/`alg:none` tokens, fan → 403); curl against local MongoDB; scripted browser run of the login, logout and signup flows |
 | 23 Dec | Simulator and scoreboard (M2) | Drafted the cricket rules engine, delivery generator, simulator loop, match API and tests | The scoreboard is never stored, only rebuilt from balls; a ball is saved before it is announced; one queue for all ticks so seq can't collide; old games pruned to fit the free database tier | 76 automated tests, incl. a hand-checked over with every extra type, innings/result rules and concurrent `/simulate` calls; broke the save-before-announce and queue logic on purpose to confirm the tests fail; ran the server, measured ~2.5 s gaps, hard-killed it and confirmed it resumed at the same score with contiguous seqs |
+| 23 Dec | WebSocket hub and replay (M3) | Drafted the hub, the replay/live hand-off, the WebSocket tests and the load-test script | Register the fan before reading MongoDB, buffer live balls during the replay, dedupe by last sent seq; disconnect slow fans and let replay recover them | 14 WebSocket tests incl. both replay/live overlap races and 50 concurrent fans; broke the dedupe, the buffering and the register-first order on purpose to confirm each fails a test; load test with 50 fans: p95 13 ms, all reconnecting fans caught up exactly |

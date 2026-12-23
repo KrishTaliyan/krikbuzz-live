@@ -3,6 +3,29 @@ import mongoose from 'mongoose';
 export const EXTRA_TYPES = ['wide', 'noball', 'bye', 'legbye'];
 export const WICKET_TYPES = ['caught', 'bowled', 'lbw', 'run out', 'stumped'];
 
+// _id: false → these nested objects are plain values, not separate sub-documents.
+const batterFiguresSchema = new mongoose.Schema(
+  { name: String, runs: Number, balls: Number, fours: Number, sixes: Number, out: Boolean },
+  { _id: false },
+);
+const bowlerFiguresSchema = new mongoose.Schema(
+  { name: String, overs: String, runs: Number, wickets: Number },
+  { _id: false },
+);
+const scoreAfterSchema = new mongoose.Schema(
+  {
+    runs: Number,
+    wickets: Number,
+    legalBalls: Number,
+    overs: String,
+    runRate: Number,
+    target: { type: Number, default: null },
+    batters: [batterFiguresSchema], // at the crease after this ball, striker first
+    bowler: { type: bowlerFiguresSchema, default: null }, // this ball's bowler
+  },
+  { _id: false },
+);
+
 // One delivery. Each ball holds enough facts to rebuild the whole scoreboard
 // (see services/scoreboard.service.js).
 const ballSchema = new mongoose.Schema(
@@ -27,14 +50,8 @@ const ballSchema = new mongoose.Schema(
     wicketType: { type: String, enum: WICKET_TYPES, default: null },
     dismissedBatter: { type: String, default: null },
     freeHit: { type: Boolean, default: false },
-    // Innings totals right after this ball, so a client can show the score from any single ball.
-    scoreAfter: {
-      runs: Number,
-      wickets: Number,
-      legalBalls: Number,
-      overs: String,
-      runRate: Number,
-    },
+    // Innings state right after this ball, so a client can show the score from any single ball.
+    scoreAfter: { type: scoreAfterSchema, required: true },
     commentary: { type: String, default: null }, // AI line, filled in later without blocking the feed
   },
   { timestamps: { createdAt: true, updatedAt: false }, versionKey: false },
@@ -48,7 +65,10 @@ ballSchema.index({ matchId: 1, game: 1, seq: 1 });
 export const Ball = mongoose.model('Ball', ballSchema);
 
 // The shape of a ball in API responses and WebSocket messages.
-export function toBallDto(ball) {
+// Accepts a Mongoose document or a plain object from .lean().
+export function toBallDto(document) {
+  const ball = typeof document.toObject === 'function' ? document.toObject() : document;
+  const { scoreAfter } = ball;
   return {
     matchId: ball.matchId,
     seq: ball.seq,
@@ -69,11 +89,28 @@ export function toBallDto(ball) {
     dismissedBatter: ball.dismissedBatter,
     freeHit: ball.freeHit,
     scoreAfter: {
-      runs: ball.scoreAfter.runs,
-      wickets: ball.scoreAfter.wickets,
-      legalBalls: ball.scoreAfter.legalBalls,
-      overs: ball.scoreAfter.overs,
-      runRate: ball.scoreAfter.runRate,
+      runs: scoreAfter.runs,
+      wickets: scoreAfter.wickets,
+      legalBalls: scoreAfter.legalBalls,
+      overs: scoreAfter.overs,
+      runRate: scoreAfter.runRate,
+      target: scoreAfter.target ?? null,
+      batters: (scoreAfter.batters ?? []).map(({ name, runs, balls, fours, sixes, out }) => ({
+        name,
+        runs,
+        balls,
+        fours,
+        sixes,
+        out,
+      })),
+      bowler: scoreAfter.bowler
+        ? {
+            name: scoreAfter.bowler.name,
+            overs: scoreAfter.bowler.overs,
+            runs: scoreAfter.bowler.runs,
+            wickets: scoreAfter.bowler.wickets,
+          }
+        : null,
     },
     commentary: ball.commentary,
     createdAt: ball.createdAt,

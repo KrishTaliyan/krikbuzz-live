@@ -268,15 +268,26 @@ export function buildScoreboard(match, game, balls) {
   return balls.reduce(applyBall, createScoreboard(match, game));
 }
 
-// The totals of one innings right after a ball, stored with the ball so any client that
-// receives a single ball (live or replayed) can show the score without the full history.
-export function inningsSnapshot(scoreboard, inningsNumber) {
+// The state of one innings right after a ball: totals, the two batters at the crease
+// (striker first) and the bowler's figures. Stored with the ball, so any client that receives a
+// single ball (live or replayed) can redraw the live screen without the full history.
+export function inningsSnapshot(scoreboard, inningsNumber, bowlerName) {
   const innings = scoreboard.innings[inningsNumber - 1];
+
+  const batterFigures = (name) => {
+    const { runs, balls, fours, sixes, out } = innings.batters.find((batter) => batter.name === name);
+    return { name, runs, balls, fours, sixes, out };
+  };
+  const bowler = innings.bowlers.find((entry) => entry.name === bowlerName);
+
   return {
     runs: innings.runs,
     wickets: innings.wickets,
     legalBalls: innings.legalBalls,
     overs: innings.overs,
     runRate: innings.runRate,
+    target: inningsNumber === 2 ? scoreboard.target : null,
+    batters: [batterFigures(innings.striker), batterFigures(innings.nonStriker)],
+    bowler: bowler ? { name: bowler.name, overs: bowler.overs, runs: bowler.runs, wickets: bowler.wickets } : null,
   };
 }
