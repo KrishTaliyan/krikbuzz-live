@@ -16,6 +16,7 @@ flowchart LR
         WS[WebSocket hub<br/>/ws]
         SIM[Ball simulator<br/>match 'demo']
         AI[AI services<br/>commentary · ask · moderation]
+        SC[Prediction scorer]
     end
 
     DB[(MongoDB Atlas<br/>users · balls · predictions · chat)]
@@ -25,6 +26,9 @@ flowchart LR
     UI <-- WSS live events --> WS
     SIM -- 1. store ball --> DB
     SIM -- 2. publish ball --> WS
+    SIM -- ball event --> SC
+    SC -- score overs, leaderboard --> DB
+    SC -- leaderboard --> WS
     API --> DB
     WS -- replay missed balls --> DB
     AI --> LLM
@@ -33,7 +37,7 @@ flowchart LR
 
 The REST API, WebSocket hub and simulator run in **one Node.js process** that shares one HTTP
 server and port. That keeps deployment simple (one persistent service) while the code stays split
-into separate modules. Scaling to more than one process is covered in section 8.
+into separate modules. Scaling to more than one process is covered in section 9.
 
 ## 2. Responsibilities
 
@@ -103,7 +107,7 @@ protected request.
 | --- | --- | --- |
 | `users` | `name`, `email`, `passwordHash` (never selected by default), `role` (`fan` \| `admin`), timestamps | **unique** `email` (stored lower-case), so two concurrent signups with the same email cannot both succeed |
 | `balls` | `matchId`, `seq`, `game`, `innings`, `over` (0-based), `ball` (1–6), `battingTeam`, `bowlingTeam`, `batter`, `nonStriker`, `bowler`, `runs` (off the bat), `extras`, `extraType` (`wide` \| `noball` \| `bye` \| `legbye` \| null), `wicket`, `wicketType`, `dismissedBatter`, `freeHit`, `scoreAfter` {runs, wickets, legalBalls, overs, runRate, target, batters at the crease (striker first), bowler figures}, `commentary`, `createdAt` | **unique** `(matchId, seq)`: the database refuses a reused seq; `(matchId, game, seq)` for loading one game in order |
-| `predictions` | _planned (M4)_ | unique `(matchId, userId, innings, over)` |
+| `predictions` | `matchId`, `userId`, `game` (set by the server), `innings`, `over` (0-based, like balls), `bucket` (`0-5` \| `6-10` \| `11+`), `status` (`pending` \| `scored` \| `void`), and, written only by the scorer: `points`, `actualRuns`, `actualBucket`, `scoredAt`; `createdAt` | **unique** `(matchId, userId, game, innings, over)`: one prediction per fan per over even under concurrent requests; `(matchId, status)` for the scorer and the leaderboard; TTL on `createdAt` (7 days) |
 | `chatmessages` | _planned (M5)_ | `(matchId, createdAt)` |
 
 `ensureIndexes()` builds every model's indexes at startup, before the server accepts traffic, so the
@@ -276,9 +280,75 @@ A scripted headless-browser run of the live match screen switched the browser of
 the match continued. On reconnect it showed "caught up on 3 missed balls", and the balls on screen
 matched the server's stored balls exactly, with no gaps or duplicates.
 
-## 8. Scaling strategy _(planned)_
+## 8. Predictions and leaderboard (implemented)
 
-## 9. Security considerations
+Before each over, a signed-in fan picks how many runs it will produce: `0-5`, `6-10` or `11+`
+(all runs count, including extras). The right bucket earns 10 points, a neighbouring bucket 3,
+otherwise 0 (`0-5` and `11+` are not neighbours).
+
+```mermaid
+sequenceDiagram
+    participant F as Fan
+    participant API as POST /predictions
+    participant DB as MongoDB
+    participant SIM as Simulator
+    participant SC as Prediction scorer
+    participant HUB as WebSocket hub
+    F->>API: { innings, over, bucket }
+    API->>DB: newest stored ball
+    Note over API: refuse (409) if the innings is over<br/>or any ball of this over exists
+    API->>DB: insert (game set by the server)
+    Note over DB: unique (matchId, userId, game, innings, over)<br/>a second insert fails → 409
+    API-->>F: 201 prediction (pending)
+    SIM->>DB: store the over's 6th legal ball
+    SIM-->>SC: ball event
+    SC->>DB: runs of every decided over, from stored balls
+    SC->>DB: pending → scored (points), one update per bucket
+    SC->>DB: leaderboard aggregation
+    SC-->>HUB: broadcast { type: "leaderboard", settledOvers, leaderboard }
+    HUB-->>F: to every fan of the match
+```
+
+**When an over locks.** The request reads the newest stored ball. A ball is stored before any fan is
+told about it (section 6), so if a fan has seen the first ball of an over, the server has too, and
+the prediction is refused. An over locks on its first delivery, even a wide or no-ball. The request
+does not carry a game number: the demo match loops, so the server attaches the game being played.
+
+**One prediction per fan per over** is enforced by a unique index, not by a "has this fan already
+predicted?" query, which two simultaneous requests could both pass. A test sends 10 requests from the
+same fan at once: exactly one is stored, the other nine get 409.
+
+**Scoring** never slows the ball feed. The scorer reacts to the simulator's ball event after the ball
+is stored and sent, in the background, one run at a time per match. A run settles every pending
+prediction whose over is now decided, using only the stored balls:
+
+| Situation | Outcome |
+| --- | --- |
+| Six legal balls bowled | Scored on the over's runs |
+| The innings ends part-way through the over (all out, target reached) | Scored on the runs of the balls bowled |
+| The innings ends before the over begins | `void`: 0 points and not counted on the leaderboard |
+| A prediction reaches the database after its over was scored (slow insert) | Scored by the next run |
+| A run fails (database briefly unreachable) or the server restarts | The predictions stay pending; the next over's run, or the run at startup, settles them |
+
+Each update only matches predictions that are still `pending`, and the result depends only on
+stored balls, so running the scorer twice can never score a prediction twice.
+
+**The leaderboard** is added up by MongoDB from the stored, server-scored predictions on every
+request: total points, exact hits, near misses, ranked by points then exact hits, with tied fans
+sharing a rank. Nothing the browser sends can change points (unknown fields such as `points` are
+dropped by validation). After each settled over the top 10 is pushed to every fan over the
+WebSocket. Predictions are kept for 7 days (a TTL index deletes older ones), so the leaderboard
+covers the last week of play and storage stays bounded.
+
+**At 100,000 fans** the first thing to slow down here is the leaderboard aggregation after every
+over, which reads every scored prediction. The fix is to keep running totals instead: the scorer
+increments each fan's total as it scores (a `$inc` on a totals collection, or a Redis sorted set),
+so the top 10 and any fan's rank are an index lookup. The lock check (one read of the newest ball per
+request) would move to the simulator's in-memory position.
+
+## 9. Scaling strategy _(planned)_
+
+## 10. Security considerations
 
 - Secrets (`MONGODB_URI`, `JWT_SECRET`, AI keys) live only in environment variables; `.env` files
   are git-ignored and only `.env.example` templates are committed.
@@ -289,7 +359,7 @@ matched the server's stored balls exactly, with no gaps or duplicates.
 - Known gap: there is no login attempt throttling yet. It must not block the challenge's load test,
   which may sign up many users from one IP, so it will be keyed by email and count failures only.
 
-## 10. Technical trade-offs
+## 11. Technical trade-offs
 
 | Decision | Why | Cost |
 | --- | --- | --- |
@@ -301,13 +371,16 @@ matched the server's stored balls exactly, with no gaps or duplicates.
 | React Router 7.18 instead of 8.x | v8 requires Node ≥ 22.22; v7 is stable and has the same declarative API | Not on the newest major |
 | Scoreboard rebuilt from balls instead of stored totals | One source of truth; impossible for totals to drift from the deliveries | Replays up to ~260 balls per request (well under a millisecond of work) |
 | `scoreAfter` snapshot stored on each ball | Any single ball, live or replayed, carries the current score, batters and bowler, so clients never need the full history or a second request | Small duplication, written once by the same rules engine |
-| Replay from MongoDB on every reconnect | Simple and always correct; MongoDB is the single source of truth | A reconnect storm (many fans at once) means many identical queries. An in-memory cache of recent balls is the first fix (section 8) |
+| Replay from MongoDB on every reconnect | Simple and always correct; MongoDB is the single source of truth | A reconnect storm (many fans at once) means many identical queries. An in-memory cache of recent balls is the first fix (section 9) |
 | Disconnect slow consumers instead of queueing for them | Server memory stays bounded; replay already guarantees catch-up | A fan on a very poor network reconnects more often |
 | Keep only the current and previous game | Storage stays bounded on the 512 MB Atlas free tier, and replay responses stay small | A fan away for more than a full game (~11 min) cannot replay the oldest balls |
 | Teams and players defined in code (`demoMatch.js`), not a `matches` collection | Only one always-live match is required | Adding real fixtures later would need a collection and an admin API |
+| Prediction lock read from the newest stored ball, not from a timer | The lock follows the real match, and store-before-announce makes it fair: no fan can see an over start and still predict it | One small indexed read per prediction |
+| Leaderboard aggregated from stored predictions after each over and on each request | Always exactly what the stored predictions add up to; nothing to drift | Cost grows with the number of predictions; running totals are the fix at scale (section 8) |
+| Predictions kept 7 days (TTL index) | Storage stays bounded while the demo match runs for weeks | The leaderboard covers the last 7 days, not all time |
 | Render free plan kept awake by an uptime pinger, instead of a paid always-on instance | Free, as the challenge requires, and supports WebSockets | A Render restart drops every socket (clients reconnect and replay); if the pinger stops, the server sleeps after 15 min and the match pauses |
 
-## 11. Running unattended until 31 Jan
+## 12. Running unattended until 31 Jan
 
 The live link has to keep working, without anyone watching it, for about five weeks after
 submission. What could stop it, and what handles each case:
@@ -321,7 +394,7 @@ submission. What could stop it, and what handles each case:
 | A query hanging on a half-open connection | `socketTimeoutMS: 45000` turns it into an error instead of a frozen match |
 | The match loop stuck for any other reason | A watchdog checks every 30 s; if the database is reachable but no ball for 2 min, the process exits and Render restarts it. A database outage is waited out instead, since restarting would not help |
 | A stalled match on a server that still answers | `/api/status` returns 503 when the last ball is over 15 s old, so the uptime monitor emails an alert |
-| Storage filling up | Only the current and previous games are kept (~520 balls). Predictions and chat (M4, M5) will be pruned the same way |
+| Storage filling up | Only the current and previous games are kept (~520 balls). Predictions are deleted after 7 days by a TTL index. Chat (M5) will be pruned too |
 | Memory slowly leaking | Soak test: 150 games (about a day of balls) with 27,000+ fan sessions; heap stayed flat (22.6 → 22.8 MB) and no connection was left behind |
 | A broken commit reaching the live link | GitHub Actions runs the tests and the client build on every push; Render deploys only after they pass (`autoDeployTrigger: checksPass`) |
 

@@ -3,6 +3,7 @@ import { assertRequiredConfig, config } from './config/env.js';
 import { connectDatabase, disconnectDatabase, ensureIndexes, logDatabaseEvents } from './config/database.js';
 import { createApp } from './app.js';
 import { ensureDemoUsers } from './services/demoUsers.service.js';
+import { PredictionScorer } from './services/predictionScorer.js';
 import { findStalledSimulators, isDatabaseConnected, STUCK_AFTER_MS } from './services/status.service.js';
 import { DEMO_MATCH } from './simulator/demoMatch.js';
 import { MatchSimulator } from './simulator/matchSimulator.js';
@@ -30,6 +31,12 @@ async function start() {
     await demoSimulator.init();
     simulators.set(DEMO_MATCH.id, demoSimulator);
   }
+
+  // Scores predictions after each over. Started before the simulator, so no over is missed;
+  // the first run settles any over that finished while the server was down.
+  const predictionScorer = new PredictionScorer();
+  predictionScorer.start();
+  predictionScorer.scoreSoon(DEMO_MATCH.id);
 
   const app = createApp({ simulators });
   // We create the HTTP server ourselves (instead of app.listen) so the WebSocket
@@ -66,6 +73,7 @@ async function start() {
     clearInterval(watchdog);
     console.log(`[server] ${signal} received, shutting down`);
     await Promise.all([...simulators.values()].map((simulator) => simulator.stop()));
+    await predictionScorer.stop();
     hub.close();
     server.close();
     await disconnectDatabase();

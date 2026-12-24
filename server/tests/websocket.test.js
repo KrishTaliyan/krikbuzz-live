@@ -239,6 +239,22 @@ describe('WebSocket /ws?matchId=<id>&since=<seq>', () => {
     expect(fans[0].messages.filter((m) => m.type !== 'ball').every((m) => m.seq === undefined)).toBe(true);
   });
 
+  it('forwards match broadcasts such as the leaderboard to every fan, without a seq', async () => {
+    await startServer();
+    const fans = [connect('?matchId=demo'), connect('?matchId=demo&since=0')];
+    await Promise.all(fans.map((fan) => fan.opened));
+    await fans[1].waitForReplay();
+
+    const message = { type: 'leaderboard', settledOvers: [{ game: 1, innings: 1, over: 0, runs: 7, bucket: '6-10' }], players: 1, leaderboard: [] };
+    events.emit('broadcast', { matchId: 'demo', message });
+    for (const fan of fans) {
+      await fan.waitFor((c) => c.messages.some((m) => m.type === 'leaderboard'));
+      const received = fan.messages.find((m) => m.type === 'leaderboard');
+      expect(received).toMatchObject(message);
+      expect(received.seq).toBeUndefined();
+    }
+  });
+
   it.each([
     ['an unknown match', '?matchId=nope&since=0', 404],
     ['a missing matchId', '?since=0', 400],

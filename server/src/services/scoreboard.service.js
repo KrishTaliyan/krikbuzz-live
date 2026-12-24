@@ -18,6 +18,16 @@ export function formatOvers(legalBalls) {
   return `${Math.floor(legalBalls / BALLS_PER_OVER)}.${legalBalls % BALLS_PER_OVER}`;
 }
 
+// An innings ends when the batting side is all out, its overs are used up, or (second innings)
+// it passes the target. Takes innings totals, e.g. a stored ball's scoreAfter
+// (`target` is null in the first innings).
+export function inningsIsOver({ runs, wickets, legalBalls, target }, oversPerInnings) {
+  const allOut = wickets >= MAX_WICKETS;
+  const oversUsed = legalBalls >= oversPerInnings * BALLS_PER_OVER;
+  const targetReached = target !== null && target !== undefined && runs >= target;
+  return allOut || oversUsed || targetReached;
+}
+
 // Runs per over, from legal balls only, rounded to 2 decimals.
 export function calculateRunRate(runs, legalBalls) {
   if (legalBalls === 0) return 0;
@@ -255,10 +265,13 @@ export function applyBall(scoreboard, ball) {
   scoreboard.lastSeq = ball.seq;
   updateChase(scoreboard);
 
-  const allOut = innings.wickets >= MAX_WICKETS;
-  const oversUsed = innings.legalBalls >= scoreboard.oversPerInnings * BALLS_PER_OVER;
-  const targetReached = innings.number === 2 && innings.runs >= scoreboard.target;
-  if (allOut || oversUsed || targetReached) endInnings(scoreboard);
+  const totals = {
+    runs: innings.runs,
+    wickets: innings.wickets,
+    legalBalls: innings.legalBalls,
+    target: innings.number === 2 ? scoreboard.target : null,
+  };
+  if (inningsIsOver(totals, scoreboard.oversPerInnings)) endInnings(scoreboard);
 
   return scoreboard;
 }

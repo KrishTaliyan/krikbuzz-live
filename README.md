@@ -46,7 +46,7 @@ continues from the balls stored in MongoDB.
 | M1 | Auth and roles: signup, login, bcrypt, JWT bearer auth, fan/admin enforced on the server, login/signup/profile pages | ✅ Done |
 | M2 | Always-live `demo` match (a ball every 2.5 s, loops forever), every delivery stored with a unique increasing `seq`, scoreboard rebuilt from stored balls (runs, wickets, legal-ball overs, run rate, extras, batters, bowlers, chase, result), admin-only `/simulate` | ✅ Done |
 | M3 | WebSocket hub `/ws?matchId=&since=`: fan-out to every fan, reconnect replay with no gaps or duplicates, slow-consumer protection, heartbeats, live audience count. Live match screen: score, batters and bowler, this over, ball-by-ball feed, full scorecard, auto-reconnect with a "caught up on N balls" notice | ✅ Done (load-tested with 50 fans locally and on the live link) |
-| M4 | Over predictions and leaderboard | ⏳ Planned |
+| M4 | Over predictions and leaderboard. API done: predict the runs bucket (`0-5`, `6-10`, `11+`) of an over before it starts, locked from its first ball, one per fan per over (unique index in MongoDB), scored automatically from the stored balls when the over ends (10 right bucket, 3 neighbouring bucket), leaderboard added up from stored predictions and pushed over the WebSocket | 🟡 In progress (API, scoring and live leaderboard done and tested; screen next) |
 | M5 | Fan chat with rate limit and AI moderation | ⏳ Planned |
 | M6 | AI commentary and grounded "Ask the match" | ⏳ Planned |
 | M7 | Responsive, accessible UI with loading, empty and error states | 🟡 In progress (done for the live match screen: loading/error/empty states, keyboard tabs, screen-reader announcements for key moments, reduced motion) |
@@ -225,6 +225,9 @@ All responses are JSON. Errors always have the shape `{ "error": "message", "det
 | GET | `/api/matches/:id` | — | `{ match, scoreboard, recentBalls }`. The scoreboard is rebuilt from the stored balls of the current game |
 | GET | `/api/matches/:id/balls?since=<seq>` | — | `{ balls: [...] }`: every stored ball with `seq > since`, ascending. `since` defaults to `0` |
 | POST | `/api/matches/:id/simulate` | Bearer, **admin** | `{ count?: 1–12 }` (default 1): bowls that many deliveries immediately → `201 { balls }` |
+| POST | `/api/matches/:id/predictions` | Bearer | `{ innings: 1\|2, over: 0–19, bucket: "0-5"\|"6-10"\|"11+" }` → `201 { prediction }`. `over` is 0-based like balls. `409` once any ball of that over has been bowled, or for a second prediction on the same over |
+| GET | `/api/matches/:id/predictions` | Bearer | `{ predictions: [...], next: { game, innings, over } \| null }`: your own predictions (newest first) and the over to predict next |
+| GET | `/api/matches/:id/leaderboard?limit=<n>` | optional Bearer | `{ matchId, players, leaderboard: [{ rank, userId, name, points, predictions, exact, close }], me }`. Points are added up from the stored, server-scored predictions; `me` is your own entry when a token is sent. `limit` 1–100, default 20 |
 
 `user` is always `{ id, name, email, role }`; the password hash is never returned.
 Authenticated requests send `Authorization: Bearer <token>`.
@@ -257,7 +260,7 @@ A ball looks like this (`over` is 0-based, so `over: 4, ball: 3` is 4.3; `runs` 
 | 401 | Missing, invalid or expired token; wrong email or password |
 | 403 | Logged in but the role is not allowed (e.g. a fan calling an admin route) |
 | 404 | Unknown match id |
-| 409 | Signup with an email that already has an account |
+| 409 | Signup with an email that already has an account; a prediction for an over that has started, an innings that is over, or an over you already predicted |
 | 503 | `/simulate` called while the simulator is switched off |
 
 ### WebSocket
@@ -270,6 +273,9 @@ A ball looks like this (`over` is 0-based, so `over: 4, ball: 3` is 4.3; `runs` 
 - Every ball is `{ "type": "ball", "seq": <integer>, ...the ball fields above }`. `seq` increases by 1
   per delivery and is never sent twice to the same connection.
 - `{ "type": "presence", "watching": n }` reports how many fans are connected.
+- `{ "type": "leaderboard", "settledOvers": [{ game, innings, over, runs, bucket }], "players": n, "leaderboard": [top 10] }`
+  is sent when an over is complete and its predictions have been scored.
+- Only ball messages have a `seq`; every other message type has none.
 - Unknown match → HTTP 404 on the upgrade; missing `matchId` or invalid `since` → 400.
 
 More endpoints are added to this table as they are implemented.
@@ -288,3 +294,4 @@ every change, and nothing was committed until it passed the checks listed below.
 | 23 Dec | WebSocket hub and replay (M3) | Drafted the hub, the replay/live hand-off, the WebSocket tests and the load-test script | Register the fan before reading MongoDB, buffer live balls during the replay, dedupe by last sent seq; disconnect slow fans and let replay recover them | 14 WebSocket tests incl. both replay/live overlap races and 50 concurrent fans; broke the dedupe, the buffering and the register-first order on purpose to confirm each fails a test; load test with 50 fans: p95 13 ms, all reconnecting fans caught up exactly |
 | 23 Dec | Reliability until 31 Jan | Drafted the status endpoint, the stuck-match watchdog, the soak test and the CI workflow | `/api/health` stays exactly as the contract says; a separate `/api/status` lets the uptime monitor alert on a stalled match; restart only when the database is fine but the match is stuck | 100 automated tests; removed the recovery broadcast on purpose to confirm its test fails; the first soak run found replays from very old seqs could skip part of a game being deleted mid-read, fixed and re-run clean |
 | 23 Dec | Live match screen (M3) | Drafted the live-match hook, the score/crease/over/feed/scorecard components and a scripted browser check | Every ball carries its own score snapshot, so the screen updates from the WebSocket alone; the full scorecard is fetched only when opened or when an innings changes; celebrations only for balls that arrive live, not replayed ones | Production build; scripted headless-browser run at 390 px and 1280 px: balls arrive live, going offline shows Offline, coming back shows "caught up on 3 missed balls" and the feed matches the server's balls exactly (no gaps or duplicates); keyboard tab switching; no console errors |
+| 24 Dec | Predictions and leaderboard API (M4) | Drafted the prediction model, the lock/scoring rules, the background scorer and the tests | The lock is decided from stored balls (a ball is stored before any fan sees it, so a fan who has seen an over start can never still predict it); the unique index, not application code, stops double predictions; scoring runs after the over in the background, only touches pending predictions, so running it twice changes nothing | 30 new tests (130 in total), incl. 10 simultaneous requests from one fan → exactly one stored; broke the lock, the unique index and the extras in the over's runs on purpose to confirm tests fail; ran the server and played a real over: 201, then 409 twice, then the leaderboard arrived over the WebSocket and the points matched the ball feed |

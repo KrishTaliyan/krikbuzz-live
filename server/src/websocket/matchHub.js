@@ -11,7 +11,7 @@ const PRESENCE_THROTTLE_MS = 2000;
 // The WebSocket hub: /ws?matchId=<id>&since=<seq>
 //
 // Every ball is sent as { "type": "ball", "seq": <n>, ... }. Only ball messages carry `seq`.
-// Other messages (replay_complete, presence and later chat/commentary) use different fields,
+// Other messages (replay_complete, presence, leaderboard and later chat/commentary) have no seq,
 // so a client that orders messages by `seq` is never confused by them.
 //
 // Reconnect replay without gaps or duplicates (see handleConnection):
@@ -44,6 +44,9 @@ export class MatchHub {
       this.broadcast(ball.matchId, { type: 'ball', ...ball }, ball.seq);
     };
     this.events.on('ball', this.onBall);
+    // Other match events (e.g. the leaderboard after an over is scored) go to every fan as they are.
+    this.onBroadcast = ({ matchId, message }) => this.broadcast(matchId, message);
+    this.events.on('broadcast', this.onBroadcast);
 
     // Find connections that died without closing (e.g. a phone losing signal) and free them.
     this.heartbeatTimer = setInterval(() => this.checkHeartbeats(), heartbeatIntervalMs);
@@ -223,6 +226,7 @@ export class MatchHub {
     clearInterval(this.heartbeatTimer);
     for (const timer of this.presenceTimers.values()) clearTimeout(timer);
     this.events.off('ball', this.onBall);
+    this.events.off('broadcast', this.onBroadcast);
     for (const room of this.rooms.values()) {
       for (const connection of room) connection.ws.close(1001, 'Server shutting down');
     }
