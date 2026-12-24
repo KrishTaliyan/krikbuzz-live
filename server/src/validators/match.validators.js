@@ -49,6 +49,22 @@ export const chatMessageSchema = z.object({
     ),
 });
 
+export const QUESTION_MAX_LENGTH = 200;
+
+// POST /api/matches/:id/ask
+export const askSchema = z.object({
+  question: z
+    .string({ error: 'question is required' })
+    .transform((question) => question.replace(/\s+/g, ' ').trim())
+    .pipe(
+      z
+        .string()
+        .min(1, 'Ask a question first')
+        .max(QUESTION_MAX_LENGTH, `Questions can be at most ${QUESTION_MAX_LENGTH} characters`)
+        .refine((question) => !/[\u0000-\u001f\u007f]/.test(question), 'The question contains invalid characters'),
+    ),
+});
+
 // GET /api/matches/:id/chat?limit=<n>
 export const chatQuerySchema = z.object({
   limit: z.coerce

@@ -3,6 +3,7 @@ import { useParams } from 'react-router';
 import Button from '../components/Button.jsx';
 import Spinner from '../components/Spinner.jsx';
 import Tabs from '../components/Tabs.jsx';
+import AskPanel from '../components/match/AskPanel.jsx';
 import BallFeed from '../components/match/BallFeed.jsx';
 import CatchUpToast from '../components/match/CatchUpToast.jsx';
 import ChatPanel from '../components/match/ChatPanel.jsx';
@@ -90,12 +91,13 @@ export default function LiveMatchPage() {
         submitError={predictions.submitError}
         clearSubmitError={predictions.clearSubmitError}
       />
+      <AskPanel matchId={matchId} />
       <Tabs
         label="Match details"
         activeId={activeTab}
         onChange={setActiveTab}
         tabs={[
-          { id: 'feed', label: 'Ball by ball', shortLabel: 'Balls', content: <BallFeed balls={live.balls} /> },
+          { id: 'feed', label: 'Ball by ball', shortLabel: 'Balls', content: <BallFeed balls={live.balls} commentary={live.commentary} /> },
           { id: 'scorecard', label: 'Scorecard', content: <ScorecardPanel scoreboard={live.scoreboard} /> },
           {
             id: 'leaderboard',

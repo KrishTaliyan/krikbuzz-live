@@ -4,6 +4,7 @@ import { endsInnings } from '../utils/cricket.js';
 
 const MAX_BALLS_KEPT = 150; // enough for the feed and this over; older balls are dropped from memory
 const MAX_CHAT_KEPT = 100;
+const MAX_COMMENTARY_KEPT = 60;
 const MAX_RECONNECT_DELAY_MS = 10_000;
 
 const initialState = {
@@ -18,6 +19,9 @@ const initialState = {
   liveSince: null, // seq of the last replayed ball; balls after it arrived live (used for animations)
   leaderboardUpdate: null, // the latest { type: 'leaderboard', … } message, pushed after an over is scored
   chatLive: [], // chat messages received over the WebSocket, oldest first (history comes from useChat)
+  // AI commentary that arrived after its ball: ball seq → line. (A line can even arrive before its
+  // ball during a replay, so it is kept by seq rather than written into the ball.)
+  commentary: {},
 };
 
 function reducer(state, action) {
@@ -56,6 +60,12 @@ function reducer(state, action) {
     case 'CHAT':
       if (state.chatLive.some((message) => message.id === action.message.id)) return state;
       return { ...state, chatLive: [...state.chatLive, action.message].slice(-MAX_CHAT_KEPT) };
+    case 'COMMENTARY': {
+      if (state.commentary[action.ballSeq] === action.text) return state;
+      // Integer keys keep ascending order, so slicing keeps the newest balls' lines.
+      const entries = Object.entries({ ...state.commentary, [action.ballSeq]: action.text });
+      return { ...state, commentary: Object.fromEntries(entries.slice(-MAX_COMMENTARY_KEPT)) };
+    }
     case 'LEADERBOARD':
       return { ...state, leaderboardUpdate: { ...action.message, id: Date.now() } };
     default:
@@ -141,6 +151,8 @@ export function useLiveMatch(matchId) {
           dispatch({ type: 'LEADERBOARD', message });
         } else if (message.type === 'chat') {
           dispatch({ type: 'CHAT', message: message.message });
+        } else if (message.type === 'commentary') {
+          dispatch({ type: 'COMMENTARY', ballSeq: message.ballSeq, text: message.text });
         }
       };
 

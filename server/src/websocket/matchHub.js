@@ -11,7 +11,7 @@ const PRESENCE_THROTTLE_MS = 2000;
 // The WebSocket hub: /ws?matchId=<id>&since=<seq>
 //
 // Every ball is sent as { "type": "ball", "seq": <n>, ... }. Only ball messages carry `seq`.
-// Other messages (replay_complete, presence, leaderboard and later chat/commentary) have no seq,
+// Other messages (replay_complete, presence, leaderboard, chat, commentary) have no seq,
 // so a client that orders messages by `seq` is never confused by them.
 //
 // Reconnect replay without gaps or duplicates (see handleConnection):
@@ -186,6 +186,8 @@ export class MatchHub {
     if (!this.rooms.has(connection.matchId)) this.rooms.set(connection.matchId, new Set());
     this.rooms.get(connection.matchId).add(connection);
     this.schedulePresence(connection.matchId);
+    // Lets the AI commentator catch up on recent balls when fans arrive (see commentary.service.js).
+    this.events.emit('fan_joined', { matchId: connection.matchId });
   }
 
   leave(connection) {

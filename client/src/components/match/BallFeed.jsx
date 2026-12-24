@@ -5,7 +5,9 @@ import BallChip from './BallChip.jsx';
 const FEED_LENGTH = 36;
 
 // Ball-by-ball commentary feed, newest first, with an "end of over" line after each over.
-export default function BallFeed({ balls }) {
+// Each ball has a factual line; the AI's line appears under it when it arrives (stored on the ball,
+// or pushed live as a separate message: `commentary` maps ball seq → line).
+export default function BallFeed({ balls, commentary = {} }) {
   const recent = balls.slice(-FEED_LENGTH).reverse();
 
   if (recent.length === 0) {
@@ -18,6 +20,7 @@ export default function BallFeed({ balls }) {
         {recent.map((ball) => {
           const kind = ballKind(ball);
           const endOfOver = !['wide', 'noball'].includes(ball.extraType) && ball.ball === 6;
+          const aiLine = ball.commentary ?? commentary[ball.seq];
           return (
             <motion.li
               key={ball.seq}
@@ -44,7 +47,17 @@ export default function BallFeed({ balls }) {
                   <p className={`text-sm ${kind === 'wicket' ? 'font-semibold text-red-400' : kind === 'six' || kind === 'four' ? 'font-semibold text-neon-300' : 'text-white'}`}>
                     {describeBall(ball)}
                   </p>
-                  {ball.commentary && <p className="mt-1 text-sm text-ink-300">{ball.commentary}</p>}
+                  {aiLine && (
+                    <motion.p initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.4 }} className="mt-1 text-sm text-ink-300">
+                      <span
+                        title="Written by AI from this ball's data"
+                        className="mr-1.5 rounded bg-ink-700 px-1 py-px align-[1px] text-[10px] font-bold tracking-wider text-neon-300"
+                      >
+                        AI
+                      </span>
+                      {aiLine}
+                    </motion.p>
+                  )}
                   {ball.freeHit && <p className="mt-1 text-xs font-semibold uppercase text-amber-300">Free hit</p>}
                 </div>
               </div>

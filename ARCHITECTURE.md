@@ -15,12 +15,12 @@ flowchart LR
         API[REST API<br/>/api/*]
         WS[WebSocket hub<br/>/ws]
         SIM[Ball simulator<br/>match 'demo']
-        AI[AI services<br/>commentary · ask · moderation]
+        AI[AI services<br/>moderation · commentary · ask]
         SC[Prediction scorer]
     end
 
     DB[(MongoDB Atlas<br/>users · balls · predictions · chat)]
-    LLM[[LLM provider<br/>Gemini / Groq]]
+    LLM[[LLM provider<br/>any OpenAI-compatible API]]
 
     UI -- HTTPS JSON --> API
     UI <-- WSS live events --> WS
@@ -31,13 +31,15 @@ flowchart LR
     SC -- leaderboard --> WS
     API --> DB
     WS -- replay missed balls --> DB
+    SIM -- ball event --> AI
     AI --> LLM
-    AI --> DB
+    AI -- facts, lines on balls --> DB
+    AI -- commentary --> WS
 ```
 
 The REST API, WebSocket hub and simulator run in **one Node.js process** that shares one HTTP
 server and port. That keeps deployment simple (one persistent service) while the code stays split
-into separate modules. Scaling to more than one process is covered in section 10.
+into separate modules. Scaling to more than one process is covered in section 11.
 
 ## 2. Responsibilities
 
@@ -106,7 +108,7 @@ protected request.
 | Collection | Fields | Indexes and rules |
 | --- | --- | --- |
 | `users` | `name`, `email`, `passwordHash` (never selected by default), `role` (`fan` \| `admin`), timestamps | **unique** `email` (stored lower-case), so two concurrent signups with the same email cannot both succeed |
-| `balls` | `matchId`, `seq`, `game`, `innings`, `over` (0-based), `ball` (1–6), `battingTeam`, `bowlingTeam`, `batter`, `nonStriker`, `bowler`, `runs` (off the bat), `extras`, `extraType` (`wide` \| `noball` \| `bye` \| `legbye` \| null), `wicket`, `wicketType`, `dismissedBatter`, `freeHit`, `scoreAfter` {runs, wickets, legalBalls, overs, runRate, target, batters at the crease (striker first), bowler figures}, `commentary`, `createdAt` | **unique** `(matchId, seq)`: the database refuses a reused seq; `(matchId, game, seq)` for loading one game in order |
+| `balls` | `matchId`, `seq`, `game`, `innings`, `over` (0-based), `ball` (1–6), `battingTeam`, `bowlingTeam`, `batter`, `nonStriker`, `bowler`, `runs` (off the bat), `extras`, `extraType` (`wide` \| `noball` \| `bye` \| `legbye` \| null), `wicket`, `wicketType`, `dismissedBatter`, `freeHit`, `scoreAfter` {runs, wickets, legalBalls, overs, runRate, target, batters at the crease (striker first), bowler figures}, `commentary` (the AI line, set once, only after it passed its checks; null otherwise), `createdAt` | **unique** `(matchId, seq)`: the database refuses a reused seq; `(matchId, game, seq)` for loading one game in order |
 | `predictions` | `matchId`, `userId`, `game` (set by the server), `innings`, `over` (0-based, like balls), `bucket` (`0-5` \| `6-10` \| `11+`), `status` (`pending` \| `scored` \| `void`), and, written only by the scorer: `points`, `actualRuns`, `actualBucket`, `scoredAt`; `createdAt` | **unique** `(matchId, userId, game, innings, over)`: one prediction per fan per over even under concurrent requests; `(matchId, status)` for the scorer and the leaderboard; TTL on `createdAt` (7 days) |
 | `chatmessages` | `matchId`, `userId`, `userName` (at the time of posting), `text` (≤ 280), `status` (`visible` \| `held` \| `rejected` \| `expired`), `moderation` {`source`: `blocklist` \| `ai`, `category`}, `createdAt` | `(matchId, status, createdAt)` for chat history; `(status, createdAt)` for the held-message retry; TTL on `createdAt` (3 days) |
 
@@ -397,9 +399,94 @@ flowchart TD
 - Chat history is public like the scoreboard; posting needs a login. Messages are deleted after 3
   days (TTL index). React escapes message text, so a message cannot inject HTML.
 
-## 10. Scaling strategy _(planned)_
+## 10. AI commentary and "Ask the match" (implemented)
 
-## 11. Security considerations
+All AI features share one client (`services/llmClient.js`) and one rule: **the AI phrases, our code
+decides.** Facts come from MongoDB through our own code, and nothing the AI writes reaches a fan
+without the server checking it first.
+
+### Commentary
+
+```mermaid
+sequenceDiagram
+    participant S as Simulator
+    participant DB as MongoDB
+    participant H as WebSocket hub
+    participant C as Commentator
+    participant AI as LLM provider
+    S->>DB: store ball (seq n)
+    S->>H: 'ball' event → every fan gets the ball
+    S->>C: same event → queued, returns at once
+    Note over C: waits for its budget; balls that<br/>arrive meanwhile join the same call
+    C->>AI: facts of the queued balls
+    AI-->>C: one line per ball (JSON)
+    C->>C: check each line against its ball's facts
+    C->>DB: save line on ball n (only if it has none)
+    C->>H: { type: 'commentary', ballSeq: n, text }
+```
+
+- **Separate from the feed.** The commentator listens to the same event as the hub but only queues
+  the ball; the AI call runs later from a timer. A slow or hanging provider cannot delay a ball
+  (tested with an AI call that never returns).
+- **Store before send**, the same rule as for balls: replayed balls include their `commentary`.
+  Non-ball messages are not held back during a replay, so a line can reach a fan before its ball;
+  the app keeps lines by `ballSeq` until the ball is there.
+- **Checks** (`checkCommentary`): every number, in digits or words, must be in that ball's facts;
+  every name must be a player on that ball or a team (another real player, or an unknown name in the
+  middle of a sentence, fails); no wicket words on a ball without a wicket, and the right kind of
+  dismissal on a wicket; "six", "four" and "boundary" only on such balls. A failing line is dropped
+  and counted in `/api/status`.
+- **Budget**: calls only while at least one fan is connected, evenly spaced
+  (`AI_COMMENTARY_PER_MINUTE`, default 6, so batches form by themselves at 24 balls a minute) and
+  capped per day (`AI_COMMENTARY_PER_DAY`, default 1500). When a fan connects, up to 6 balls from
+  the previous 2 minutes are commented too (at most once a minute).
+- **Failure**: no line for that ball; the ball and its factual description are already with fans.
+
+### Ask the match
+
+```mermaid
+flowchart LR
+    Q[Question] --> L{Within the fan's<br/>limit?}
+    L -- no --> E429[429]
+    L -- yes --> R[Retrieval<br/>current game's balls<br/>once per new ball]
+    R --> S[Statistics<br/>scoreboard + numbered facts<br/>matchFacts.js]
+    S --> C{Same question,<br/>same ball?}
+    C -- cached --> A[Answer + facts used]
+    C -- new --> P[Facts for this question<br/>player lines only if named]
+    P --> M[AI drafts answer<br/>with placeholders]
+    M --> V{No number of its own,<br/>known facts, known names?}
+    V -- yes --> F[Server fills in the values] --> A
+    V -- no, first time --> M
+    V -- no, again --> U[Could not check: says so]
+    M -- facts don't cover it --> RF[Fixed refusal]
+```
+
+- **Three separate layers**: retrieval (`match.service.js`), statistics (`matchFacts.js`, pure
+  functions, no AI) and answer generation (`ask.service.js`).
+- **Why placeholders**: a check that every number in a free-text answer "appears somewhere in the
+  facts" would still let the AI attach a real number to the wrong player. With placeholders the AI
+  only chooses which fact answers the question; the value always comes from our code. Fact labels
+  never contain digits (tested), so any digit outside a placeholder is the AI's own and is rejected,
+  as are number words, unknown placeholders and names that are not in the match.
+- **Refusing**: the AI is told the facts are complete and must answer `{"answerable": false}` when
+  they do not cover the question; the fan then gets a fixed refusal written by us.
+- **Prompt injection**: the question is passed as data between delimiters. Even if a question talks
+  the AI into writing something, its draft still has to pass the checks (tested with a model that
+  obeys the injected instruction: the fan gets "could not check", never the made-up number).
+- **Unavailable AI**: `503` with `Retry-After`; the app shows the message and counts down.
+
+**At 100,000 fans:** commentary costs the same for 1 fan or 100,000: one AI call per batch of
+balls, one MongoDB write and one broadcast per line. Ask builds the facts once per ball, not per
+question, and the same question about the same ball is answered once for everyone. Per-fan limits
+and a global cap (`AI_ASK_PER_MINUTE`) keep the provider within its quota; beyond that fans get a
+`429` "busy" instead of a slow server. The first limit hit is the provider quota for *different*
+questions. The fixes are a paid tier, or answering the most common questions straight from the facts
+without an AI call. The limits and the cache live in memory: with several instances (G1) they move
+to Redis.
+
+## 11. Scaling strategy _(planned)_
+
+## 12. Security considerations
 
 - Secrets (`MONGODB_URI`, `JWT_SECRET`, AI keys) live only in environment variables; `.env` files
   are git-ignored and only `.env.example` templates are committed.
@@ -409,10 +496,12 @@ flowchart TD
 - React escapes all rendered text, so user-supplied names and chat messages cannot inject HTML.
 - Chat: 5 messages per user per 10 s, two moderation layers, and nothing published without passing
   moderation (section 9). The AI key lives only in the server's environment.
+- Commentary and Ask: questions and ball facts are given to the AI as data between delimiters, and
+  nothing the AI writes reaches a fan without the server's checks (section 10).
 - Known gap: there is no login attempt throttling yet. It must not block the challenge's load test,
   which may sign up many users from one IP, so it will be keyed by email and count failures only.
 
-## 12. Technical trade-offs
+## 13. Technical trade-offs
 
 | Decision | Why | Cost |
 | --- | --- | --- |
@@ -424,7 +513,7 @@ flowchart TD
 | React Router 7.18 instead of 8.x | v8 requires Node ≥ 22.22; v7 is stable and has the same declarative API | Not on the newest major |
 | Scoreboard rebuilt from balls instead of stored totals | One source of truth; impossible for totals to drift from the deliveries | Replays up to ~260 balls per request (well under a millisecond of work) |
 | `scoreAfter` snapshot stored on each ball | Any single ball, live or replayed, carries the current score, batters and bowler, so clients never need the full history or a second request | Small duplication, written once by the same rules engine |
-| Replay from MongoDB on every reconnect | Simple and always correct; MongoDB is the single source of truth | A reconnect storm (many fans at once) means many identical queries. An in-memory cache of recent balls is the first fix (section 10) |
+| Replay from MongoDB on every reconnect | Simple and always correct; MongoDB is the single source of truth | A reconnect storm (many fans at once) means many identical queries. An in-memory cache of recent balls is the first fix (section 11) |
 | Disconnect slow consumers instead of queueing for them | Server memory stays bounded; replay already guarantees catch-up | A fan on a very poor network reconnects more often |
 | Keep only the current and previous game | Storage stays bounded on the 512 MB Atlas free tier, and replay responses stay small | A fan away for more than a full game (~11 min) cannot replay the oldest balls |
 | Teams and players defined in code (`demoMatch.js`), not a `matches` collection | Only one always-live match is required | Adding real fixtures later would need a collection and an admin API |
@@ -432,10 +521,14 @@ flowchart TD
 | Leaderboard aggregated from stored predictions after each over and on each request | Always exactly what the stored predictions add up to; nothing to drift | Cost grows with the number of predictions; running totals are the fix at scale (section 8) |
 | Chat messages held, not published, when the AI cannot moderate | Nothing unmoderated ever reaches other fans | Chat pauses during an AI outage; held messages expire after 10 minutes |
 | Chat rate limit kept in memory | Exact and race-free in one process; no extra service | Resets on restart; needs Redis once there are several instances |
+| Ask answers written with placeholders the server fills in | The AI cannot put a wrong number in front of a fan, even if it misreads the facts or is talked round | A question that needs arithmetic not already in the facts is refused; a small model sometimes needs its second try |
+| Commentary checked with simple rules (numbers, names, wicket and boundary words) | Catches the inventions that matter without a second AI call | Can drop a harmless line (e.g. "four" used in another sense) |
+| Commentary only while fans watch, within per-minute and per-day budgets | Fits free-tier quotas and leaves room for moderation and Ask | Balls bowled with nobody watching (beyond the 2-minute catch-up) keep only their factual line |
+| Ask works without logging in, with one small shared quota | The contract does not require a token for Ask | Fans who are not logged in compete for 10 questions a minute |
 | Predictions kept 7 days (TTL index) | Storage stays bounded while the demo match runs for weeks | The leaderboard covers the last 7 days, not all time |
 | Render free plan kept awake by an uptime pinger, instead of a paid always-on instance | Free, as the challenge requires, and supports WebSockets | A Render restart drops every socket (clients reconnect and replay); if the pinger stops, the server sleeps after 15 min and the match pauses |
 
-## 13. Running unattended until 31 Jan
+## 14. Running unattended until 31 Jan
 
 The live link has to keep working, without anyone watching it, for about five weeks after
 submission. What could stop it, and what handles each case:

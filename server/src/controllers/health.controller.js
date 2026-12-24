@@ -1,4 +1,4 @@
-import { getServiceStatus, isDatabaseConnected } from '../services/status.service.js';
+import { describeAi, getServiceStatus, isDatabaseConnected } from '../services/status.service.js';
 
 // Used by the challenge tests and by the hosting provider to check the server is up.
 // The response shape is part of the required contract: { "status": "ok" }.
@@ -12,6 +12,7 @@ export function getStatus(req, res) {
     simulators: req.app.locals.simulators,
     hub: req.app.locals.hub,
     databaseConnected: isDatabaseConnected(),
+    ai: describeAi(req.app.locals),
   });
   res.set('Cache-Control', 'no-store');
   res.status(healthy ? 200 : 503).json(body);

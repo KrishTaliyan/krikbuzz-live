@@ -18,7 +18,19 @@ export function findStalledSimulators(simulators, { now = Date.now(), limitMs })
 // Deeper than /api/health (which must stay exactly { status: 'ok' } for the contract): checks the
 // database connection and that every live match is still bowling. Used by the uptime monitor, so
 // a stalled match raises an alert even while the server itself is responding.
-export function getServiceStatus({ simulators, hub, databaseConnected, now = Date.now() }) {
+// AI health is reported but never makes the status "degraded": the app keeps working without the
+// AI (chat holds messages, Ask says it is unavailable, balls have no commentary).
+export function describeAi({ llm, commentator, ask }) {
+  if (!llm) return null;
+  return {
+    configured: llm.configured,
+    available: llm.isAvailable(),
+    commentary: commentator ? commentator.status() : null,
+    ask: ask ? { ...ask.counts } : null,
+  };
+}
+
+export function getServiceStatus({ simulators, hub, databaseConnected, ai = null, now = Date.now() }) {
   const problems = [];
   if (!databaseConnected) problems.push('database disconnected');
 
@@ -42,6 +54,7 @@ export function getServiceStatus({ simulators, hub, databaseConnected, now = Dat
       database: databaseConnected ? 'connected' : 'disconnected',
       uptimeSeconds: Math.round(process.uptime()),
       matches,
+      ai,
     },
   };
 }

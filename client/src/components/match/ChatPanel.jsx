@@ -1,6 +1,7 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { Link, useLocation } from 'react-router';
 import { useAuth } from '../../hooks/useAuth.js';
+import { useNow } from '../../hooks/useNow.js';
 import Button from '../Button.jsx';
 import Spinner from '../Spinner.jsx';
 
@@ -134,19 +135,4 @@ export default function ChatPanel({ chat }) {
       </div>
     </div>
   );
-}
-
-// The current time, refreshed every second until `until` has passed (for the "send again in" countdown).
-function useNow(until) {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    if (!until) return undefined;
-    setNow(Date.now());
-    const timer = setInterval(() => {
-      setNow(Date.now());
-      if (Date.now() >= until) clearInterval(timer);
-    }, 1000);
-    return () => clearInterval(timer);
-  }, [until]);
-  return now;
 }

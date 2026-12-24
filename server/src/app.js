@@ -4,6 +4,7 @@ import helmet from 'helmet';
 import { config } from './config/env.js';
 import apiRouter from './routes/index.js';
 import { errorHandler, notFound } from './middleware/errorHandler.js';
+import { AskService } from './services/ask.service.js';
 import { ChatService } from './services/chat.service.js';
 import { LlmClient } from './services/llmClient.js';
 import { Moderator } from './services/moderation.service.js';
@@ -12,13 +13,23 @@ import { Moderator } from './services/moderation.service.js';
 // Keeping this separate from index.js lets tests call the routes with Supertest.
 // `simulators` maps matchId → running MatchSimulator (used by the admin /simulate route).
 // `hub` is the WebSocket hub; index.js sets it once the HTTP server exists (used by /api/status).
-// `chat` is the chat service; by default it moderates with the AI provider from the config
-// (tests pass one with a fake AI).
-export function createApp({ simulators = new Map(), hub = null, chat = createChatService() } = {}) {
+// `llm` is the one AI client every AI feature shares, so a provider outage pauses them all at
+// once. `chat` and `ask` use it by default (tests pass ones with a fake AI). index.js also sets
+// `commentator` (used by /api/status).
+export function createApp({
+  simulators = new Map(),
+  hub = null,
+  llm = new LlmClient(config.ai),
+  chat = new ChatService({ moderator: new Moderator({ llm }) }),
+  ask = new AskService({ llm, aiPerMinute: config.ai.askPerMinute }),
+} = {}) {
   const app = express();
   app.locals.simulators = simulators;
   app.locals.hub = hub;
+  app.locals.llm = llm;
   app.locals.chat = chat;
+  app.locals.ask = ask;
+  app.locals.commentator = null;
 
   // Standard security headers. The API is called from a different origin (the Vercel
   // frontend), so responses must be readable cross-origin.
@@ -32,8 +43,4 @@ export function createApp({ simulators = new Map(), hub = null, chat = createCha
   app.use(errorHandler);
 
   return app;
-}
-
-export function createChatService() {
-  return new ChatService({ moderator: new Moderator({ llm: new LlmClient(config.ai) }) });
 }

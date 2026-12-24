@@ -48,7 +48,8 @@ continues from the balls stored in MongoDB.
 | M3 | WebSocket hub `/ws?matchId=&since=`: fan-out to every fan, reconnect replay with no gaps or duplicates, slow-consumer protection, heartbeats, live audience count. Live match screen: score, batters and bowler, this over, ball-by-ball feed, full scorecard, auto-reconnect with a "caught up on N balls" notice | ✅ Done (load-tested with 50 fans locally and on the live link) |
 | M4 | Over predictions and leaderboard: a "Predict the next over" card on the live screen (runs bucket `0-5`, `6-10` or `11+`, one tap to lock in), locked from the over's first ball, one per fan per over (unique index in MongoDB), scored automatically from the stored balls when the over ends (10 right bucket, 3 neighbouring bucket), your result shown live, and a Leaderboard tab added up from stored predictions that updates over the WebSocket after every over | ✅ Done |
 | M5 | Fan chat: a Chat tab on the live screen, logged-in fans only, stored in MongoDB and sent to every fan over the WebSocket; 5 messages per fan per 10 s (checked before moderation, so rejected messages count too); a local word list then AI moderation, abusive messages → 422; if the AI cannot check a message it is held and published only after a later check approves it | ✅ Done (tested with a stand-in AI; needs `AI_API_KEY` and `AI_MODEL` on the server, see [Chat moderation](#chat-moderation)) |
-| M6 | AI commentary and grounded "Ask the match" | ⏳ Planned |
+| M6 | AI commentary: one line per ball, written in the background (never delays the feed), checked against that ball's stored facts, saved on the ball and sent as a separate `commentary` message. "Ask the match": answers from facts the server calculates from MongoDB, the AI writes placeholders instead of numbers, unanswerable questions are refused, each answer shows the facts it used | ✅ Done (tested with a stand-in AI; needs `AI_API_KEY` and `AI_MODEL` on the server, see [AI features](#ai-features)) |
+| Bonus | Voice "Ask the match": ask with the microphone, hear the answer read aloud (browsers with speech support: Chrome, Edge, Safari) | ✅ Done (checked in a headless browser with the speech APIs stubbed; needs a real microphone to try by hand) |
 | M7 | Responsive, accessible UI with loading, empty and error states | 🟡 In progress (done for the live match screen: loading/error/empty states, keyboard tabs, screen-reader announcements for key moments, reduced motion) |
 | G1 | WebSocket hub across 2 instances with Redis pub/sub | ⏳ Planned |
 | G2 | AI innings summary | ⏳ Planned |
@@ -61,7 +62,7 @@ continues from the balls stored in MongoDB.
 │   └── src/
 │       ├── components/    shared UI; match/ holds the live match screen parts
 │       ├── context/       signed-in user
-│       ├── hooks/         useAuth, useLiveMatch (WebSocket + reconnect), usePredictions, useChat
+│       ├── hooks/         useAuth, useLiveMatch (WebSocket + reconnect), usePredictions, useChat, useAsk
 │       ├── layouts/       header, navigation, footer
 │       ├── pages/         one file per route
 │       ├── services/      API and WebSocket URLs
@@ -138,6 +139,9 @@ See [`server/.env.example`](server/.env.example).
 | `AI_MODEL` | for AI | Model name at that provider |
 | `AI_BASE_URL` | no | OpenAI-compatible API base URL, default `https://api.groq.com/openai/v1` (Groq). For Google Gemini: `https://generativelanguage.googleapis.com/v1beta/openai` |
 | `AI_TIMEOUT_MS` | no | How long to wait for the AI, default `6000` |
+| `AI_COMMENTARY_PER_MINUTE` | no | Most AI calls for commentary per minute, default `6` (`0` turns commentary off) |
+| `AI_COMMENTARY_PER_DAY` | no | Most AI calls for commentary per UTC day, default `1500` |
+| `AI_ASK_PER_MINUTE` | no | Most AI calls for Ask answers per minute, across all fans, default `10` |
 
 ## Test logins
 
@@ -213,7 +217,12 @@ npm run soak -- --games 150 --fans 30     # uses (and then deletes) a local krik
 Last run: 35,838 balls, 27,496 fan sessions (4,161 vanished without closing), 2.4 million balls
 delivered, all in order; 304 balls stored at the end; heap 22.6 → 22.8 MB; 0 connections left.
 
-## Chat moderation
+## AI features
+
+One AI client, shared by chat moderation, commentary and Ask. If the provider is down, out of
+quota or not configured, each feature has a safe fallback, and the rest of the app keeps working.
+
+### Chat moderation
 
 Every chat message goes through these steps on the server, in this order:
 
@@ -235,9 +244,67 @@ rejected ones never are, and a message that still could not be checked after 10 
 pauses AI calls for a while (as long as the provider asks, on a 429), so a provider outage holds
 messages instantly instead of making every sender wait for a timeout.
 
-To turn AI moderation on, set `AI_API_KEY` and `AI_MODEL` (and `AI_BASE_URL` if the provider is
-not Groq) in `server/.env` locally or in the Render dashboard. The server logs which provider and
-model it uses at startup.
+### AI commentary
+
+Every ball has a factual line ("Farhan Ali to Aarav Menon, FOUR") the moment it is bowled. The AI adds
+one line of commentary per ball on top of it:
+
+- **Never blocks the feed.** The ball is stored and sent to every fan first; only then is it queued for
+  the AI, in the background.
+- **Grounded.** The AI only gets that ball's stored facts: who bowled to whom, the outcome, the
+  batter's and bowler's figures, the score and the chase. Before a line is used, the server checks
+  that every number in it is in those facts, every name is a player on that ball or a team, and it
+  describes no wicket, six, four or boundary that did not happen. A line that fails is dropped.
+- **Stored against the right ball.** A good line is saved on its ball in MongoDB first, then sent as a
+  separate `commentary` WebSocket message carrying the ball's `seq` as `ballSeq`. A fan who
+  reconnects gets it with the replayed ball. In the app it carries an "AI" tag.
+- **Within budget.** AI calls only while at least one fan is watching, at most
+  `AI_COMMENTARY_PER_MINUTE` (default 6; balls that arrive meanwhile share the next call) and
+  `AI_COMMENTARY_PER_DAY` (default 1500), so commentary cannot use up the quota moderation needs.
+  When a fan opens the match, balls from the 2 minutes before also get lines.
+- **Failure handling.** If the AI is down, slow, over budget, or its line fails a check, that ball has
+  no AI line. Nothing else changes for fans.
+
+### Ask the match
+
+`POST /api/matches/:id/ask { question }` works in three separate steps:
+
+1. **Retrieval**: the current game's balls are loaded from MongoDB.
+2. **Statistics**: our code rebuilds the scoreboard and calculates a numbered fact sheet: scores, run
+   rates, extras, boundaries, fall of wickets, top scorers, best bowling, partnerships, the chase and
+   every player's figures. It is plain code, tested against totals added up independently from the
+   public ball feed.
+3. **Answer**: the AI gets the facts relevant to the question (a player's own figures only when the
+   question names them) and writes the answer with placeholders such as `{F12}` instead of numbers.
+   The server checks the draft, then fills in the values.
+
+**How the AI is stopped from inventing stats:**
+
+- It never writes a number. A digit or number word in its own words fails the check. Numbers only
+  get into an answer through placeholders, which the server fills from facts our code calculated.
+- It never calculates. Its instructions forbid it, and what fans ask about (runs needed, required
+  rate, top scorer, best economy…) is already calculated.
+- It can only use facts that exist, and only name players and teams in the match.
+- A draft that fails a check is sent back once with the reason. If the second draft fails too, the
+  fan gets "I couldn't put together an answer I could check", never the unchecked draft.
+- If the facts don't cover a question (the toss, the venue, the weather, career records, who will
+  win), the AI says so and the fan gets a fixed refusal.
+- Every answer lists the facts it used (`facts`) and the ball it is up to date with (`asOf`). The app
+  shows them under "Based on…".
+
+**Limits:** a logged-in fan can ask 6 questions a minute; fans who are not logged in share 10 a
+minute. AI calls for answers are capped by `AI_ASK_PER_MINUTE` (default 10). The same question about
+the same ball is answered once and served to everyone from a cache. If the AI is unavailable, Ask
+answers `503` "Ask the match is unavailable right now…".
+
+**Voice:** in browsers with speech recognition (Chrome, Edge, Safari) a mic button asks the question
+by voice and the answer is read aloud; "Listen" reads any answer.
+
+### Turning the AI on
+
+Set `AI_API_KEY` and `AI_MODEL` (and `AI_BASE_URL` if the provider is not Groq) in `server/.env`
+locally or in the Render dashboard. The server logs which provider and model it uses at startup, and
+`GET /api/status` shows whether the AI is available and how much commentary it has written today.
 
 ## API
 
@@ -247,7 +314,7 @@ All responses are JSON. Errors always have the shape `{ "error": "message", "det
 | Method | Path | Auth | Description |
 | --- | --- | --- | --- |
 | GET | `/api/health` | — | Returns `{ "status": "ok" }` |
-| GET | `/api/status` | — | `{ status, problems, database, uptimeSeconds, matches: [{ id, running, lastSeq, secondsSinceLastBall, fansConnected }] }`. `503` with `status: "degraded"` if the database is disconnected or the match has stopped bowling (used by the uptime monitor) |
+| GET | `/api/status` | — | `{ status, problems, database, uptimeSeconds, matches: [{ id, running, lastSeq, secondsSinceLastBall, fansConnected }], ai: { configured, available, commentary, ask } }`. `503` with `status: "degraded"` if the database is disconnected or the match has stopped bowling (used by the uptime monitor) |
 | POST | `/api/auth/signup` | — | `{ name, email, password }` → `201 { token, user }`. Always creates a `fan` |
 | POST | `/api/auth/login` | — | `{ email, password }` → `200 { token, user }` |
 | GET | `/api/auth/me` | Bearer | `{ user }` for the token's owner (used to restore a session) |
@@ -260,6 +327,7 @@ All responses are JSON. Errors always have the shape `{ "error": "message", "det
 | GET | `/api/matches/:id/leaderboard?limit=<n>` | optional Bearer | `{ matchId, players, leaderboard: [{ rank, userId, name, points, predictions, exact, close }], me }`. Points are added up from the stored, server-scored predictions; `me` is your own entry when a token is sent. `limit` 1–100, default 20 |
 | POST | `/api/matches/:id/chat` | Bearer | `{ text }` (1–280 characters) → `201 { status: "visible", message }` once moderation approves it (and it is sent to every fan), or `202 { status: "held", message }` if the AI could not check it yet (published later only if approved). `422` if moderation rejects it, `429` (with `Retry-After`) after 5 messages in 10 s |
 | GET | `/api/matches/:id/chat?limit=<n>` | — | `{ messages: [{ id, matchId, userId, name, text, createdAt }] }`: the latest published messages, oldest first. `limit` 1–100, default 50 |
+| POST | `/api/matches/:id/ask` | optional Bearer | `{ question }` (1–200 characters) → `{ answer, answerable, facts: [{ label, value }], asOf: { game, seq, innings, score } }`. `answer` is built only from facts the server calculated; `answerable: false` when the data cannot answer. `429` over the limits, `503` if the AI is unavailable |
 
 `user` is always `{ id, name, email, role }`; the password hash is never returned.
 Authenticated requests send `Authorization: Bearer <token>`.
@@ -294,8 +362,8 @@ A ball looks like this (`over` is 0-based, so `over: 4, ball: 3` is 4.3; `runs` 
 | 404 | Unknown match id |
 | 409 | Signup with an email that already has an account; a prediction for an over that has started, an innings that is over, or an over you already predicted |
 | 422 | A chat message rejected by moderation (`details[0].message` says why) |
-| 429 | More than 5 chat messages in 10 s; `Retry-After` header and `retryAfterSeconds` say when to try again |
-| 503 | `/simulate` called while the simulator is switched off |
+| 429 | More than 5 chat messages in 10 s, or too many Ask questions (see [Ask the match](#ask-the-match)); `Retry-After` header and `retryAfterSeconds` say when to try again |
+| 503 | `/simulate` called while the simulator is switched off; Ask while the AI is unavailable (with `Retry-After`) |
 
 ### WebSocket
 
@@ -310,6 +378,7 @@ A ball looks like this (`over` is 0-based, so `over: 4, ball: 3` is 4.3; `runs` 
 - `{ "type": "leaderboard", "settledOvers": [{ game, innings, over, runs, bucket }], "players": n, "leaderboard": [top 10] }`
   is sent when an over is complete and its predictions have been scored.
 - `{ "type": "chat", "message": { id, matchId, userId, name, text, createdAt } }` is sent when a chat message is published.
+- `{ "type": "commentary", "matchId", "game", "ballSeq": n, "text" }` is sent when the AI line for ball `ballSeq` has been stored. It can arrive after the ball, or during a replay even before it, so the app keeps lines by `ballSeq`.
 - Only ball messages have a `seq`; every other message type has none.
 - Unknown match → HTTP 404 on the upgrade; missing `matchId` or invalid `since` → 400.
 
@@ -332,3 +401,4 @@ every change, and nothing was committed until it passed the checks listed below.
 | 24 Dec | Predictions and leaderboard API (M4) | Drafted the prediction model, the lock/scoring rules, the background scorer and the tests | The lock is decided from stored balls (a ball is stored before any fan sees it, so a fan who has seen an over start can never still predict it); the unique index, not application code, stops double predictions; scoring runs after the over in the background, only touches pending predictions, so running it twice changes nothing | 30 new tests (130 in total), incl. 10 simultaneous requests from one fan → exactly one stored; broke the lock, the unique index and the extras in the over's runs on purpose to confirm tests fail; ran the server and played a real over: 201, then 409 twice, then the leaderboard arrived over the WebSocket and the points matched the ball feed |
 | 24 Dec | Predictions screen (M4) | Drafted the prediction card, the leaderboard tab, the predictions hook and a scripted browser check | The app only shows what the server decided: the over on offer follows the same rule as the server, points come from the server, and a refused pick shows the server's message and then the pick the server has; logged-out fans get a real "Log in to predict" link that returns them to the match | Production build; scripted headless-browser run against a local server: logged out → log in from the card → pick 6–10 → the over was bowled and "+10" appeared without reloading, equal to the server's points; leaderboard row equal to the server total; a pick made from another tab first → 409 message, then that pick shown; screenshots at 390 px and 1280 px; no console errors |
 | 24 Dec | Chat and moderation (M5) | Drafted the chat service, the AI client, the moderation prompt and word list, the chat tab and the tests | Rate limit before moderation, so rejected messages count; a word list for clear abuse that works without the AI; when the AI cannot answer, hold the message and publish it only after a later check, never fail open; one OpenAI-compatible AI client so the provider is a setting, not code | 36 new tests (166 in total), incl. 10 simultaneous messages → exactly 5 accepted, and an AI outage → held → published after the AI is back; broke the rate-limit order, the slot counting and the hold-on-failure on purpose to confirm tests fail; ran the server with a local stand-in AI and drove the chat in a headless browser: post, another fan's message live in 18 ms, rejection with reason, held during an outage then published 15 s after recovery, 429 countdown |
+| 24 Dec | AI commentary and Ask (M6) | Drafted the fact sheet, the Ask and commentary services, the checks, the Ask card with voice input, and the tests | The AI never writes a number: it answers with placeholders the server fills from facts our code calculated, and a draft that fails a check is never shown; every commentary line is checked against its ball (numbers, names, wickets, boundaries); commentary only runs while fans watch and within a budget, so moderation keeps its share of the quota | 46 new tests (212 in total), incl. facts checked against totals added up from the public ball feed, and a question that talks the AI into a made-up score; broke 9 guarantees on purpose to confirm tests fail (one test was too weak and was rewritten); ran the server with a local stand-in AI and drove it in a headless browser: answer matching the scoreboard, refusal, made-up number never shown, voice question answered aloud, commentary on the right ball, catch-up lines 0.5 s after opening, AI outage → clear message. A real model has not been tried yet (no key) |

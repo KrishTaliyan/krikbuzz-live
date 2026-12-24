@@ -2,7 +2,9 @@ import http from 'node:http';
 import { assertRequiredConfig, config } from './config/env.js';
 import { connectDatabase, disconnectDatabase, ensureIndexes, logDatabaseEvents } from './config/database.js';
 import { createApp } from './app.js';
+import { Commentator } from './services/commentary.service.js';
 import { ensureDemoUsers } from './services/demoUsers.service.js';
+import { LlmClient } from './services/llmClient.js';
 import { PredictionScorer } from './services/predictionScorer.js';
 import { findStalledSimulators, isDatabaseConnected, STUCK_AFTER_MS } from './services/status.service.js';
 import { DEMO_MATCH } from './simulator/demoMatch.js';
@@ -38,11 +40,13 @@ async function start() {
   predictionScorer.start();
   predictionScorer.scoreSoon(DEMO_MATCH.id);
 
-  const app = createApp({ simulators });
+  // One AI client for moderation, Ask and commentary.
+  const llm = new LlmClient(config.ai);
+  const app = createApp({ simulators, llm });
   console.log(
-    config.ai.apiKey && config.ai.model
+    llm.configured
       ? `[ai] ${new URL(config.ai.baseUrl).host}, model ${config.ai.model}`
-      : '[ai] AI_API_KEY or AI_MODEL not set: chat messages will be held until moderation is configured',
+      : '[ai] AI_API_KEY or AI_MODEL not set: chat messages are held, Ask is unavailable and there is no commentary',
   );
   // We create the HTTP server ourselves (instead of app.listen) so the WebSocket
   // hub can share the same port: ws://<host>/ws upgrades on this server.
@@ -50,6 +54,16 @@ async function start() {
   const hub = new MatchHub();
   hub.attach(server);
   app.locals.hub = hub;
+
+  // AI commentary for each ball, written in the background while fans are watching.
+  const commentator = new Commentator({
+    llm,
+    viewerCount: (matchId) => hub.connectionCount(matchId),
+    perMinute: config.ai.commentaryPerMinute,
+    perDay: config.ai.commentaryPerDay,
+  });
+  commentator.start();
+  app.locals.commentator = commentator;
 
   server.listen(config.port, () => {
     console.log(`[http] Krikbuzz Live API listening on port ${config.port}`);
@@ -86,6 +100,7 @@ async function start() {
     console.log(`[server] ${signal} received, shutting down`);
     await Promise.all([...simulators.values()].map((simulator) => simulator.stop()));
     await predictionScorer.stop();
+    await commentator.stop();
     hub.close();
     server.close();
     await disconnectDatabase();
