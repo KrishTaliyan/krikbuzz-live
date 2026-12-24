@@ -1,0 +1,152 @@
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Link, useLocation } from 'react-router';
+import { useAuth } from '../../hooks/useAuth.js';
+import Button from '../Button.jsx';
+import Spinner from '../Spinner.jsx';
+
+const MAX_LENGTH = 280;
+
+// Match chat: the latest messages (newest at the bottom) and, for logged-in fans, a message box.
+export default function ChatPanel({ chat }) {
+  const { user, isRestoring } = useAuth();
+  const location = useLocation();
+  const listRef = useRef(null);
+  const [text, setText] = useState('');
+  const now = useNow(chat.feedback?.retryAt);
+  const waitSeconds = chat.feedback?.retryAt ? Math.max(0, Math.ceil((chat.feedback.retryAt - now) / 1000)) : 0;
+
+  // Keep the newest message in view, unless the fan has scrolled up to read older ones.
+  const lastMessage = chat.messages.at(-1);
+  const stickToBottom = useRef(true);
+  useLayoutEffect(() => {
+    const list = listRef.current;
+    if (list && (stickToBottom.current || lastMessage?.userId === user?.id)) list.scrollTop = list.scrollHeight;
+  }, [lastMessage?.id, lastMessage?.userId, user?.id]);
+
+  async function handleSubmit(event) {
+    event.preventDefault();
+    const message = text.trim();
+    if (!message) return;
+    if (await chat.send(message)) setText('');
+  }
+
+  return (
+    <div className="rounded-3xl border border-ink-700 bg-ink-850/80">
+      {chat.status === 'loading' && (
+        <p role="status" className="flex items-center justify-center gap-3 py-10 text-ink-300">
+          <Spinner className="size-5 text-neon-400" />
+          Loading the chat…
+        </p>
+      )}
+
+      {chat.status === 'error' && (
+        <div role="alert" className="py-10 text-center">
+          <p className="text-ink-300">{chat.error?.message ?? 'Could not load the chat.'}</p>
+          <Button variant="secondary" onClick={chat.retry} className="mt-4">
+            Try again
+          </Button>
+        </div>
+      )}
+
+      {chat.status === 'ready' && (
+        <ol
+          ref={listRef}
+          role="log"
+          aria-label="Match chat"
+          tabIndex={0}
+          onScroll={(event) => {
+            const list = event.currentTarget;
+            stickToBottom.current = list.scrollHeight - list.scrollTop - list.clientHeight < 80;
+          }}
+          className="h-80 space-y-3 overflow-y-auto p-4 sm:p-5"
+        >
+          {chat.messages.length === 0 && (
+            <li className="pt-24 text-center text-sm text-ink-400">No messages yet. Start the conversation!</li>
+          )}
+          {chat.messages.map((message) => {
+            const mine = message.userId === user?.id;
+            return (
+              <li key={message.id} className="text-sm">
+                <p className="flex items-baseline gap-2">
+                  <span className={`font-semibold ${mine ? 'text-neon-400' : 'text-white'}`}>{mine ? 'You' : message.name}</span>
+                  <time dateTime={message.createdAt} className="text-[11px] text-ink-400 tabular-nums">
+                    {new Date(message.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                  </time>
+                </p>
+                <p className="mt-0.5 break-words text-ink-300">{message.text}</p>
+              </li>
+            );
+          })}
+        </ol>
+      )}
+
+      <div className="border-t border-ink-700 p-4 sm:p-5">
+        {!user && !isRestoring && (
+          <p className="flex flex-wrap items-center justify-between gap-3 text-sm text-ink-300">
+            Join the conversation.
+            <Link
+              to="/login"
+              state={{ from: location.pathname }}
+              className="rounded-xl bg-neon-400 px-4 py-2 font-semibold whitespace-nowrap text-ink-950 hover:bg-neon-300"
+            >
+              Log in to chat
+            </Link>
+          </p>
+        )}
+
+        {user && (
+          <form onSubmit={handleSubmit}>
+            <div className="flex gap-2">
+              <label htmlFor="chat-message" className="sr-only">
+                Message
+              </label>
+              <input
+                id="chat-message"
+                value={text}
+                onChange={(event) => setText(event.target.value)}
+                maxLength={MAX_LENGTH}
+                autoComplete="off"
+                placeholder="Say something about the match…"
+                aria-describedby="chat-help"
+                className="min-w-0 flex-1 rounded-xl border border-ink-600 bg-ink-900 px-4 py-3 text-sm text-white placeholder:text-ink-400 focus:border-neon-400 focus:outline-none"
+              />
+              <Button type="submit" isLoading={chat.sending} disabled={!text.trim() || waitSeconds > 0} className="shrink-0">
+                Send
+              </Button>
+            </div>
+            <p id="chat-help" className="mt-2 flex justify-between gap-3 text-xs text-ink-400">
+              <span>Be kind: messages are checked before they appear. 5 messages every 10 seconds.</span>
+              {text.length > MAX_LENGTH - 40 && <span className="tabular-nums">{MAX_LENGTH - text.length}</span>}
+            </p>
+            {chat.feedback?.kind === 'held' && (
+              <p role="status" className="mt-2 text-sm text-amber-300">
+                {chat.feedback.text}
+              </p>
+            )}
+            {chat.feedback?.kind === 'error' && (
+              <p role="alert" className="mt-2 text-sm text-red-400">
+                {chat.feedback.text}
+                {waitSeconds > 0 && ` You can send again in ${waitSeconds} s.`}
+              </p>
+            )}
+          </form>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// The current time, refreshed every second until `until` has passed (for the "send again in" countdown).
+function useNow(until) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!until) return undefined;
+    setNow(Date.now());
+    const timer = setInterval(() => {
+      setNow(Date.now());
+      if (Date.now() >= until) clearInterval(timer);
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [until]);
+  return now;
+}

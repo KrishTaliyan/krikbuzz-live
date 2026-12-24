@@ -5,12 +5,14 @@ import Spinner from '../components/Spinner.jsx';
 import Tabs from '../components/Tabs.jsx';
 import BallFeed from '../components/match/BallFeed.jsx';
 import CatchUpToast from '../components/match/CatchUpToast.jsx';
+import ChatPanel from '../components/match/ChatPanel.jsx';
 import CreasePanel from '../components/match/CreasePanel.jsx';
 import LeaderboardPanel from '../components/match/LeaderboardPanel.jsx';
 import PredictionCard from '../components/match/PredictionCard.jsx';
 import ScorecardPanel from '../components/match/ScorecardPanel.jsx';
 import ScorePanel from '../components/match/ScorePanel.jsx';
 import ThisOver from '../components/match/ThisOver.jsx';
+import { useChat } from '../hooks/useChat.js';
 import { useLiveMatch } from '../hooks/useLiveMatch.js';
 import { usePredictions } from '../hooks/usePredictions.js';
 import { ballKind, describeBall, endsInnings } from '../utils/cricket.js';
@@ -22,6 +24,7 @@ export default function LiveMatchPage() {
   const [activeTab, setActiveTab] = useState('feed');
   const { refreshScoreboard } = live;
   const predictions = usePredictions(matchId, { leaderboardUpdate: live.leaderboardUpdate, connection: live.connection });
+  const chat = useChat(matchId, { chatLive: live.chatLive, connection: live.connection });
 
   // The scorecard tab shows the server's full scoreboard; fetch a fresh one when it is opened.
   useEffect(() => {
@@ -92,13 +95,14 @@ export default function LiveMatchPage() {
         activeId={activeTab}
         onChange={setActiveTab}
         tabs={[
-          { id: 'feed', label: 'Ball by ball', content: <BallFeed balls={live.balls} /> },
+          { id: 'feed', label: 'Ball by ball', shortLabel: 'Balls', content: <BallFeed balls={live.balls} /> },
           { id: 'scorecard', label: 'Scorecard', content: <ScorecardPanel scoreboard={live.scoreboard} /> },
           {
             id: 'leaderboard',
             label: 'Leaderboard',
             content: <LeaderboardPanel board={predictions.board} onRetry={predictions.retryBoard} />,
           },
+          { id: 'chat', label: 'Chat', content: <ChatPanel chat={chat} /> },
         ]}
       />
       {/* Screen readers hear wickets, boundaries and innings changes, not every single ball. */}

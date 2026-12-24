@@ -1,7 +1,7 @@
 import { useId, useRef } from 'react';
 
 // Accessible tabs: Left/Right/Home/End move between tabs, and only the active tab is in the
-// Tab order (the WAI-ARIA tabs pattern).
+// Tab order (the WAI-ARIA tabs pattern). A tab can have a `shortLabel` for narrow phone screens.
 export default function Tabs({ tabs, activeId, onChange, label }) {
   const baseId = useId();
   const buttonRefs = useRef({});
@@ -36,11 +36,18 @@ export default function Tabs({ tabs, activeId, onChange, label }) {
               tabIndex={selected ? 0 : -1}
               onClick={() => onChange(tab.id)}
               onKeyDown={(event) => handleKeyDown(event, index)}
-              className={`flex-1 rounded-xl px-3 py-2 text-sm font-semibold transition-colors ${
+              className={`flex-1 rounded-xl px-2 py-2 text-sm font-semibold whitespace-nowrap transition-colors sm:px-3 ${
                 selected ? 'bg-ink-700 text-neon-400' : 'text-ink-300 hover:text-white'
               }`}
             >
-              {tab.label}
+              {tab.shortLabel ? (
+                <>
+                  <span className="sm:hidden">{tab.shortLabel}</span>
+                  <span className="hidden sm:inline">{tab.label}</span>
+                </>
+              ) : (
+                tab.label
+              )}
             </button>
           );
         })}

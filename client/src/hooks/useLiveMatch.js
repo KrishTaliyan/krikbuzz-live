@@ -3,6 +3,7 @@ import { apiRequest, matchSocketUrl } from '../services/api.js';
 import { endsInnings } from '../utils/cricket.js';
 
 const MAX_BALLS_KEPT = 150; // enough for the feed and this over; older balls are dropped from memory
+const MAX_CHAT_KEPT = 100;
 const MAX_RECONNECT_DELAY_MS = 10_000;
 
 const initialState = {
@@ -16,6 +17,7 @@ const initialState = {
   catchUp: null, // { count, id } shown after a reconnect replay
   liveSince: null, // seq of the last replayed ball; balls after it arrived live (used for animations)
   leaderboardUpdate: null, // the latest { type: 'leaderboard', … } message, pushed after an over is scored
+  chatLive: [], // chat messages received over the WebSocket, oldest first (history comes from useChat)
 };
 
 function reducer(state, action) {
@@ -51,6 +53,9 @@ function reducer(state, action) {
       return { ...state, connection: action.status };
     case 'PRESENCE':
       return { ...state, watching: action.watching };
+    case 'CHAT':
+      if (state.chatLive.some((message) => message.id === action.message.id)) return state;
+      return { ...state, chatLive: [...state.chatLive, action.message].slice(-MAX_CHAT_KEPT) };
     case 'LEADERBOARD':
       return { ...state, leaderboardUpdate: { ...action.message, id: Date.now() } };
     default:
@@ -134,6 +139,8 @@ export function useLiveMatch(matchId) {
           dispatch({ type: 'PRESENCE', watching: message.watching });
         } else if (message.type === 'leaderboard') {
           dispatch({ type: 'LEADERBOARD', message });
+        } else if (message.type === 'chat') {
+          dispatch({ type: 'CHAT', message: message.message });
         }
       };
 

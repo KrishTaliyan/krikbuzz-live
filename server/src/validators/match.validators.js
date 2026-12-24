@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { CHAT_MAX_LENGTH } from '../models/ChatMessage.js';
 import { BUCKETS } from '../models/Prediction.js';
 
 // GET /api/matches/:id/balls?since=<seq>. Query values arrive as strings, so they are coerced.
@@ -31,6 +32,31 @@ export const leaderboardQuerySchema = z.object({
     .min(1, 'limit must be at least 1')
     .max(100, 'limit can be at most 100')
     .default(20),
+});
+
+// POST /api/matches/:id/chat { text }. Whitespace runs become single spaces (one-line chat).
+export const chatMessageSchema = z.object({
+  text: z
+    .string({ error: 'text is required' })
+    .transform((text) => text.replace(/\s+/g, ' ').trim())
+    .pipe(
+      z
+        .string()
+        .min(1, 'Write a message first')
+        .max(CHAT_MAX_LENGTH, `Messages can be at most ${CHAT_MAX_LENGTH} characters`)
+        // Control characters are never part of a normal chat message.
+        .refine((text) => !/[\u0000-\u001f\u007f]/.test(text), 'The message contains invalid characters'),
+    ),
+});
+
+// GET /api/matches/:id/chat?limit=<n>
+export const chatQuerySchema = z.object({
+  limit: z.coerce
+    .number({ error: 'limit must be a whole number' })
+    .int('limit must be a whole number')
+    .min(1, 'limit must be at least 1')
+    .max(100, 'limit can be at most 100')
+    .default(50),
 });
 
 // POST /api/matches/:id/simulate: an admin can bowl extra deliveries right now.

@@ -23,6 +23,8 @@ export function errorHandler(err, req, res, next) {
     error: status >= 500 ? 'Internal server error' : err.message,
   };
   if (err.details) body.details = err.details;
+  if (status < 500 && err.extra) Object.assign(body, err.extra);
+  if (status < 500 && err.headers) res.set(err.headers);
   if (status >= 500 && config.nodeEnv === 'development') body.debug = err.message;
 
   res.status(status).json(body);

@@ -32,7 +32,7 @@ continues from the balls stored in MongoDB.
 | Backend | Node.js 22, Express 5 (ES modules), native WebSockets (`ws`) |
 | Auth | JWT bearer tokens, bcrypt password hashing |
 | Database | MongoDB (Atlas in production), Mongoose |
-| AI | Gemini or Groq, configured through environment variables |
+| AI | Any OpenAI-compatible chat-completions API (Groq, Google Gemini's OpenAI endpoint…), chosen with `AI_BASE_URL`, `AI_API_KEY` and `AI_MODEL` |
 | Tests | Vitest, Supertest, mongodb-memory-server |
 | Hosting | Vercel (frontend), Render (backend), MongoDB Atlas |
 
@@ -47,7 +47,7 @@ continues from the balls stored in MongoDB.
 | M2 | Always-live `demo` match (a ball every 2.5 s, loops forever), every delivery stored with a unique increasing `seq`, scoreboard rebuilt from stored balls (runs, wickets, legal-ball overs, run rate, extras, batters, bowlers, chase, result), admin-only `/simulate` | ✅ Done |
 | M3 | WebSocket hub `/ws?matchId=&since=`: fan-out to every fan, reconnect replay with no gaps or duplicates, slow-consumer protection, heartbeats, live audience count. Live match screen: score, batters and bowler, this over, ball-by-ball feed, full scorecard, auto-reconnect with a "caught up on N balls" notice | ✅ Done (load-tested with 50 fans locally and on the live link) |
 | M4 | Over predictions and leaderboard: a "Predict the next over" card on the live screen (runs bucket `0-5`, `6-10` or `11+`, one tap to lock in), locked from the over's first ball, one per fan per over (unique index in MongoDB), scored automatically from the stored balls when the over ends (10 right bucket, 3 neighbouring bucket), your result shown live, and a Leaderboard tab added up from stored predictions that updates over the WebSocket after every over | ✅ Done |
-| M5 | Fan chat with rate limit and AI moderation | ⏳ Planned |
+| M5 | Fan chat: a Chat tab on the live screen, logged-in fans only, stored in MongoDB and sent to every fan over the WebSocket; 5 messages per fan per 10 s (checked before moderation, so rejected messages count too); a local word list then AI moderation, abusive messages → 422; if the AI cannot check a message it is held and published only after a later check approves it | ✅ Done (tested with a stand-in AI; needs `AI_API_KEY` and `AI_MODEL` on the server, see [Chat moderation](#chat-moderation)) |
 | M6 | AI commentary and grounded "Ask the match" | ⏳ Planned |
 | M7 | Responsive, accessible UI with loading, empty and error states | 🟡 In progress (done for the live match screen: loading/error/empty states, keyboard tabs, screen-reader announcements for key moments, reduced motion) |
 | G1 | WebSocket hub across 2 instances with Redis pub/sub | ⏳ Planned |
@@ -61,7 +61,7 @@ continues from the balls stored in MongoDB.
 │   └── src/
 │       ├── components/    shared UI; match/ holds the live match screen parts
 │       ├── context/       signed-in user
-│       ├── hooks/         useAuth, useLiveMatch (WebSocket + reconnect), usePredictions
+│       ├── hooks/         useAuth, useLiveMatch (WebSocket + reconnect), usePredictions, useChat
 │       ├── layouts/       header, navigation, footer
 │       ├── pages/         one file per route
 │       ├── services/      API and WebSocket URLs
@@ -134,6 +134,10 @@ See [`server/.env.example`](server/.env.example).
 | `DEMO_FAN_EMAIL` / `DEMO_FAN_PASSWORD` | no | Demo fan account, created or reset at startup when both are set |
 | `SIMULATOR_ENABLED` | no | `false` turns the demo match simulator off (for extra instances), default `true` |
 | `SIMULATOR_INTERVAL_MS` | no | Time between deliveries, default `2500` (the brief requires ≤ 3000) |
+| `AI_API_KEY` | for AI | API key of the AI provider. Without it (and `AI_MODEL`) chat messages are held, never published unchecked |
+| `AI_MODEL` | for AI | Model name at that provider |
+| `AI_BASE_URL` | no | OpenAI-compatible API base URL, default `https://api.groq.com/openai/v1` (Groq). For Google Gemini: `https://generativelanguage.googleapis.com/v1beta/openai` |
+| `AI_TIMEOUT_MS` | no | How long to wait for the AI, default `6000` |
 
 ## Test logins
 
@@ -209,6 +213,32 @@ npm run soak -- --games 150 --fans 30     # uses (and then deletes) a local krik
 Last run: 35,838 balls, 27,496 fan sessions (4,161 vanished without closing), 2.4 million balls
 delivered, all in order; 304 balls stored at the end; heap 22.6 → 22.8 MB; 0 connections left.
 
+## Chat moderation
+
+Every chat message goes through these steps on the server, in this order:
+
+1. **Logged in, valid text**: 1–280 characters, otherwise `401` / `400`.
+2. **Rate limit**: at most 5 messages per fan in any 10 seconds, otherwise `429` with `Retry-After`.
+   It is checked *before* moderation, so a rejected message still uses up a slot: moderation can
+   never be used to get around the limit or to flood the AI provider.
+3. **Local word list**: unambiguous abuse in English and Hindi written in Latin letters is rejected
+   at once (`422`), without calling the AI, even when the AI is down.
+4. **AI moderation**: the message is classified by the AI (insults, hate, sexual content, threats,
+   spam, personal data). Rejected → `422` with the reason. Approved → stored and sent to every fan.
+
+**Safe fallback when the AI cannot answer** (no key configured, provider down or out of quota,
+timeout, or an answer that is not a clear yes/no): the message is **held**. It is stored with status
+`held`, the sender gets `202` and "your message will appear once it has been checked", and nobody
+else sees it. Every 15 s the server checks held messages again; approved ones are published,
+rejected ones never are, and a message that still could not be checked after 10 minutes expires.
+**No message is ever published without passing moderation.** After a provider failure the server
+pauses AI calls for a while (as long as the provider asks, on a 429), so a provider outage holds
+messages instantly instead of making every sender wait for a timeout.
+
+To turn AI moderation on, set `AI_API_KEY` and `AI_MODEL` (and `AI_BASE_URL` if the provider is
+not Groq) in `server/.env` locally or in the Render dashboard. The server logs which provider and
+model it uses at startup.
+
 ## API
 
 All responses are JSON. Errors always have the shape `{ "error": "message", "details": [...] }`
@@ -228,6 +258,8 @@ All responses are JSON. Errors always have the shape `{ "error": "message", "det
 | POST | `/api/matches/:id/predictions` | Bearer | `{ innings: 1\|2, over: 0–19, bucket: "0-5"\|"6-10"\|"11+" }` → `201 { prediction }`. `over` is 0-based like balls. `409` once any ball of that over has been bowled, or for a second prediction on the same over |
 | GET | `/api/matches/:id/predictions` | Bearer | `{ predictions: [...], next: { game, innings, over } \| null }`: your own predictions (newest first) and the over to predict next |
 | GET | `/api/matches/:id/leaderboard?limit=<n>` | optional Bearer | `{ matchId, players, leaderboard: [{ rank, userId, name, points, predictions, exact, close }], me }`. Points are added up from the stored, server-scored predictions; `me` is your own entry when a token is sent. `limit` 1–100, default 20 |
+| POST | `/api/matches/:id/chat` | Bearer | `{ text }` (1–280 characters) → `201 { status: "visible", message }` once moderation approves it (and it is sent to every fan), or `202 { status: "held", message }` if the AI could not check it yet (published later only if approved). `422` if moderation rejects it, `429` (with `Retry-After`) after 5 messages in 10 s |
+| GET | `/api/matches/:id/chat?limit=<n>` | — | `{ messages: [{ id, matchId, userId, name, text, createdAt }] }`: the latest published messages, oldest first. `limit` 1–100, default 50 |
 
 `user` is always `{ id, name, email, role }`; the password hash is never returned.
 Authenticated requests send `Authorization: Bearer <token>`.
@@ -261,6 +293,8 @@ A ball looks like this (`over` is 0-based, so `over: 4, ball: 3` is 4.3; `runs` 
 | 403 | Logged in but the role is not allowed (e.g. a fan calling an admin route) |
 | 404 | Unknown match id |
 | 409 | Signup with an email that already has an account; a prediction for an over that has started, an innings that is over, or an over you already predicted |
+| 422 | A chat message rejected by moderation (`details[0].message` says why) |
+| 429 | More than 5 chat messages in 10 s; `Retry-After` header and `retryAfterSeconds` say when to try again |
 | 503 | `/simulate` called while the simulator is switched off |
 
 ### WebSocket
@@ -275,6 +309,7 @@ A ball looks like this (`over` is 0-based, so `over: 4, ball: 3` is 4.3; `runs` 
 - `{ "type": "presence", "watching": n }` reports how many fans are connected.
 - `{ "type": "leaderboard", "settledOvers": [{ game, innings, over, runs, bucket }], "players": n, "leaderboard": [top 10] }`
   is sent when an over is complete and its predictions have been scored.
+- `{ "type": "chat", "message": { id, matchId, userId, name, text, createdAt } }` is sent when a chat message is published.
 - Only ball messages have a `seq`; every other message type has none.
 - Unknown match → HTTP 404 on the upgrade; missing `matchId` or invalid `since` → 400.
 
@@ -296,3 +331,4 @@ every change, and nothing was committed until it passed the checks listed below.
 | 23 Dec | Live match screen (M3) | Drafted the live-match hook, the score/crease/over/feed/scorecard components and a scripted browser check | Every ball carries its own score snapshot, so the screen updates from the WebSocket alone; the full scorecard is fetched only when opened or when an innings changes; celebrations only for balls that arrive live, not replayed ones | Production build; scripted headless-browser run at 390 px and 1280 px: balls arrive live, going offline shows Offline, coming back shows "caught up on 3 missed balls" and the feed matches the server's balls exactly (no gaps or duplicates); keyboard tab switching; no console errors |
 | 24 Dec | Predictions and leaderboard API (M4) | Drafted the prediction model, the lock/scoring rules, the background scorer and the tests | The lock is decided from stored balls (a ball is stored before any fan sees it, so a fan who has seen an over start can never still predict it); the unique index, not application code, stops double predictions; scoring runs after the over in the background, only touches pending predictions, so running it twice changes nothing | 30 new tests (130 in total), incl. 10 simultaneous requests from one fan → exactly one stored; broke the lock, the unique index and the extras in the over's runs on purpose to confirm tests fail; ran the server and played a real over: 201, then 409 twice, then the leaderboard arrived over the WebSocket and the points matched the ball feed |
 | 24 Dec | Predictions screen (M4) | Drafted the prediction card, the leaderboard tab, the predictions hook and a scripted browser check | The app only shows what the server decided: the over on offer follows the same rule as the server, points come from the server, and a refused pick shows the server's message and then the pick the server has; logged-out fans get a real "Log in to predict" link that returns them to the match | Production build; scripted headless-browser run against a local server: logged out → log in from the card → pick 6–10 → the over was bowled and "+10" appeared without reloading, equal to the server's points; leaderboard row equal to the server total; a pick made from another tab first → 409 message, then that pick shown; screenshots at 390 px and 1280 px; no console errors |
+| 24 Dec | Chat and moderation (M5) | Drafted the chat service, the AI client, the moderation prompt and word list, the chat tab and the tests | Rate limit before moderation, so rejected messages count; a word list for clear abuse that works without the AI; when the AI cannot answer, hold the message and publish it only after a later check, never fail open; one OpenAI-compatible AI client so the provider is a setting, not code | 36 new tests (166 in total), incl. 10 simultaneous messages → exactly 5 accepted, and an AI outage → held → published after the AI is back; broke the rate-limit order, the slot counting and the hold-on-failure on purpose to confirm tests fail; ran the server with a local stand-in AI and drove the chat in a headless browser: post, another fan's message live in 18 ms, rejection with reason, held during an outage then published 15 s after recovery, 429 countdown |

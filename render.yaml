@@ -38,3 +38,9 @@ services:
         value: "true"
       - key: SIMULATOR_INTERVAL_MS
         value: "2500"
+      - key: AI_BASE_URL
+        value: https://api.groq.com/openai/v1
+      - key: AI_API_KEY
+        sync: false
+      - key: AI_MODEL
+        sync: false

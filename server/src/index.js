@@ -39,6 +39,11 @@ async function start() {
   predictionScorer.scoreSoon(DEMO_MATCH.id);
 
   const app = createApp({ simulators });
+  console.log(
+    config.ai.apiKey && config.ai.model
+      ? `[ai] ${new URL(config.ai.baseUrl).host}, model ${config.ai.model}`
+      : '[ai] AI_API_KEY or AI_MODEL not set: chat messages will be held until moderation is configured',
+  );
   // We create the HTTP server ourselves (instead of app.listen) so the WebSocket
   // hub can share the same port: ws://<host>/ws upgrades on this server.
   const server = http.createServer(app);
@@ -69,8 +74,15 @@ async function start() {
   }, 30_000);
   watchdog.unref();
 
+  // Chat messages the AI could not check yet are checked again every 15 s (see chat.service.js).
+  const chatRetry = setInterval(() => {
+    app.locals.chat.retryHeld().catch((error) => console.error('[chat] retrying held messages failed:', error.message));
+  }, 15_000);
+  chatRetry.unref();
+
   async function shutdown(signal) {
     clearInterval(watchdog);
+    clearInterval(chatRetry);
     console.log(`[server] ${signal} received, shutting down`);
     await Promise.all([...simulators.values()].map((simulator) => simulator.stop()));
     await predictionScorer.stop();

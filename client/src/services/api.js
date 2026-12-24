@@ -14,11 +14,12 @@ export function matchSocketUrl(matchId, since) {
 }
 
 export class ApiError extends Error {
-  constructor(message, status, details) {
+  constructor(message, status, details, body = null) {
     super(message);
     this.name = 'ApiError';
     this.status = status; // 0 means the server could not be reached at all
     this.details = details;
+    this.body = body; // the full error response, e.g. { retryAfterSeconds } on a 429
   }
 }
 
@@ -44,7 +45,7 @@ export async function apiRequest(path, { method = 'GET', body, token, signal } =
   const data = await response.json().catch(() => null);
 
   if (!response.ok) {
-    throw new ApiError(data?.error ?? `Request failed (${response.status})`, response.status, data?.details);
+    throw new ApiError(data?.error ?? `Request failed (${response.status})`, response.status, data?.details, data);
   }
   return data;
 }

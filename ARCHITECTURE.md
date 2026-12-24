@@ -37,7 +37,7 @@ flowchart LR
 
 The REST API, WebSocket hub and simulator run in **one Node.js process** that shares one HTTP
 server and port. That keeps deployment simple (one persistent service) while the code stays split
-into separate modules. Scaling to more than one process is covered in section 9.
+into separate modules. Scaling to more than one process is covered in section 10.
 
 ## 2. Responsibilities
 
@@ -108,7 +108,7 @@ protected request.
 | `users` | `name`, `email`, `passwordHash` (never selected by default), `role` (`fan` \| `admin`), timestamps | **unique** `email` (stored lower-case), so two concurrent signups with the same email cannot both succeed |
 | `balls` | `matchId`, `seq`, `game`, `innings`, `over` (0-based), `ball` (1–6), `battingTeam`, `bowlingTeam`, `batter`, `nonStriker`, `bowler`, `runs` (off the bat), `extras`, `extraType` (`wide` \| `noball` \| `bye` \| `legbye` \| null), `wicket`, `wicketType`, `dismissedBatter`, `freeHit`, `scoreAfter` {runs, wickets, legalBalls, overs, runRate, target, batters at the crease (striker first), bowler figures}, `commentary`, `createdAt` | **unique** `(matchId, seq)`: the database refuses a reused seq; `(matchId, game, seq)` for loading one game in order |
 | `predictions` | `matchId`, `userId`, `game` (set by the server), `innings`, `over` (0-based, like balls), `bucket` (`0-5` \| `6-10` \| `11+`), `status` (`pending` \| `scored` \| `void`), and, written only by the scorer: `points`, `actualRuns`, `actualBucket`, `scoredAt`; `createdAt` | **unique** `(matchId, userId, game, innings, over)`: one prediction per fan per over even under concurrent requests; `(matchId, status)` for the scorer and the leaderboard; TTL on `createdAt` (7 days) |
-| `chatmessages` | _planned (M5)_ | `(matchId, createdAt)` |
+| `chatmessages` | `matchId`, `userId`, `userName` (at the time of posting), `text` (≤ 280), `status` (`visible` \| `held` \| `rejected` \| `expired`), `moderation` {`source`: `blocklist` \| `ai`, `category`}, `createdAt` | `(matchId, status, createdAt)` for chat history; `(status, createdAt)` for the held-message retry; TTL on `createdAt` (3 days) |
 
 `ensureIndexes()` builds every model's indexes at startup, before the server accepts traffic, so the
 database-level rules hold from the first request.
@@ -354,20 +354,65 @@ increments each fan's total as it scores (a `$inc` on a totals collection, or a 
 so the top 10 and any fan's rank are an index lookup. The lock check (one read of the newest ball per
 request) would move to the simulator's in-memory position.
 
-## 9. Scaling strategy _(planned)_
+## 9. Chat and AI moderation (implemented)
 
-## 10. Security considerations
+```mermaid
+flowchart TD
+    P[POST /chat with text] --> A{Logged in,<br/>1–280 characters?}
+    A -- no --> E1[401 / 400]
+    A -- yes --> R{Under 5 messages<br/>in the last 10 s?}
+    R -- no --> E2[429 + Retry-After]
+    R -- yes --> W{Local word list<br/>finds clear abuse?}
+    W -- yes --> E3[422, stored as rejected]
+    W -- no --> M{AI moderation}
+    M -- rejects --> E3
+    M -- approves --> V[stored as visible → 201<br/>sent to every fan]
+    M -- cannot answer --> H[stored as held → 202<br/>shown to nobody]
+    H -- retried every 15 s --> M2{AI moderation}
+    M2 -- approves --> V2[visible, sent to every fan]
+    M2 -- rejects --> X[rejected]
+    H -- still unchecked after 10 min --> X2[expired]
+```
+
+- **The rate limit comes before moderation.** Every attempt that passes validation counts, including
+  messages moderation then rejects. Otherwise a fan could send unlimited abusive messages (each one
+  "free" because it was rejected) and use the server to flood the AI provider. The limiter is a
+  sliding window per user, held in memory: checking and recording happen in one synchronous step,
+  so 10 simultaneous requests let exactly 5 through (tested). With several instances (G1) it would
+  move to Redis.
+- **Two moderation layers.** A short local word list rejects unambiguous abuse (English and Hindi
+  written in Latin letters) instantly and for free, and keeps working when the AI is down. The AI
+  judges everything else in context: banter about a player's form is fine, insulting a person is not.
+- **The AI is a classifier, not a gatekeeper that can be talked round.** The system prompt treats
+  the message as data and asks for JSON only (`{"allowed": true}` or `{"allowed": false,
+  "category": …}`). Any reply that is not a clear yes/no counts as "could not decide".
+- **Safe fallback: hold, never fail open.** When the AI cannot answer (no key, outage, quota, timeout,
+  unreadable reply) the message is stored as `held` and published only after a later check approves
+  it. The update that publishes a held message only matches documents still `held`, so a message
+  can never be published twice. Held messages expire after 10 minutes. The trade-off is that chat
+  pauses during an AI outage, which is better than publishing unchecked messages.
+- **One AI client for every AI feature** (`services/llmClient.js`): any OpenAI-compatible API, chosen
+  by environment variables, with a timeout and a pause after failures (as long as the provider asks
+  on a 429), so an outage fails fast instead of making every request wait.
+- Chat history is public like the scoreboard; posting needs a login. Messages are deleted after 3
+  days (TTL index). React escapes message text, so a message cannot inject HTML.
+
+## 10. Scaling strategy _(planned)_
+
+## 11. Security considerations
 
 - Secrets (`MONGODB_URI`, `JWT_SECRET`, AI keys) live only in environment variables; `.env` files
   are git-ignored and only `.env.example` templates are committed.
 - `helmet` sets standard security headers; CORS only allows the configured frontend origins.
 - Every request body is validated with Zod before it reaches a controller; unknown fields are dropped.
 - Roles are enforced only on the server (see section 4).
-- React escapes all rendered text, so user-supplied names cannot inject HTML.
+- React escapes all rendered text, so user-supplied names and chat messages cannot inject HTML.
+- Chat: 5 messages per user per 10 s, two moderation layers, and nothing published without passing
+  moderation (section 9). The AI key lives only in the server's environment.
 - Known gap: there is no login attempt throttling yet. It must not block the challenge's load test,
   which may sign up many users from one IP, so it will be keyed by email and count failures only.
 
-## 11. Technical trade-offs
+## 12. Technical trade-offs
 
 | Decision | Why | Cost |
 | --- | --- | --- |
@@ -379,16 +424,18 @@ request) would move to the simulator's in-memory position.
 | React Router 7.18 instead of 8.x | v8 requires Node ≥ 22.22; v7 is stable and has the same declarative API | Not on the newest major |
 | Scoreboard rebuilt from balls instead of stored totals | One source of truth; impossible for totals to drift from the deliveries | Replays up to ~260 balls per request (well under a millisecond of work) |
 | `scoreAfter` snapshot stored on each ball | Any single ball, live or replayed, carries the current score, batters and bowler, so clients never need the full history or a second request | Small duplication, written once by the same rules engine |
-| Replay from MongoDB on every reconnect | Simple and always correct; MongoDB is the single source of truth | A reconnect storm (many fans at once) means many identical queries. An in-memory cache of recent balls is the first fix (section 9) |
+| Replay from MongoDB on every reconnect | Simple and always correct; MongoDB is the single source of truth | A reconnect storm (many fans at once) means many identical queries. An in-memory cache of recent balls is the first fix (section 10) |
 | Disconnect slow consumers instead of queueing for them | Server memory stays bounded; replay already guarantees catch-up | A fan on a very poor network reconnects more often |
 | Keep only the current and previous game | Storage stays bounded on the 512 MB Atlas free tier, and replay responses stay small | A fan away for more than a full game (~11 min) cannot replay the oldest balls |
 | Teams and players defined in code (`demoMatch.js`), not a `matches` collection | Only one always-live match is required | Adding real fixtures later would need a collection and an admin API |
 | Prediction lock read from the newest stored ball, not from a timer | The lock follows the real match, and store-before-announce makes it fair: no fan can see an over start and still predict it | One small indexed read per prediction |
 | Leaderboard aggregated from stored predictions after each over and on each request | Always exactly what the stored predictions add up to; nothing to drift | Cost grows with the number of predictions; running totals are the fix at scale (section 8) |
+| Chat messages held, not published, when the AI cannot moderate | Nothing unmoderated ever reaches other fans | Chat pauses during an AI outage; held messages expire after 10 minutes |
+| Chat rate limit kept in memory | Exact and race-free in one process; no extra service | Resets on restart; needs Redis once there are several instances |
 | Predictions kept 7 days (TTL index) | Storage stays bounded while the demo match runs for weeks | The leaderboard covers the last 7 days, not all time |
 | Render free plan kept awake by an uptime pinger, instead of a paid always-on instance | Free, as the challenge requires, and supports WebSockets | A Render restart drops every socket (clients reconnect and replay); if the pinger stops, the server sleeps after 15 min and the match pauses |
 
-## 12. Running unattended until 31 Jan
+## 13. Running unattended until 31 Jan
 
 The live link has to keep working, without anyone watching it, for about five weeks after
 submission. What could stop it, and what handles each case:
@@ -402,7 +449,7 @@ submission. What could stop it, and what handles each case:
 | A query hanging on a half-open connection | `socketTimeoutMS: 45000` turns it into an error instead of a frozen match |
 | The match loop stuck for any other reason | A watchdog checks every 30 s; if the database is reachable but no ball for 2 min, the process exits and Render restarts it. A database outage is waited out instead, since restarting would not help |
 | A stalled match on a server that still answers | `/api/status` returns 503 when the last ball is over 15 s old, so the uptime monitor emails an alert |
-| Storage filling up | Only the current and previous games are kept (~520 balls). Predictions are deleted after 7 days by a TTL index. Chat (M5) will be pruned too |
+| Storage filling up | Only the current and previous games are kept (~520 balls). Predictions are deleted after 7 days and chat after 3 days by TTL indexes |
 | Memory slowly leaking | Soak test: 150 games (about a day of balls) with 27,000+ fan sessions; heap stayed flat (22.6 → 22.8 MB) and no connection was left behind |
 | A broken commit reaching the live link | GitHub Actions runs the tests and the client build on every push; Render deploys only after they pass (`autoDeployTrigger: checksPass`) |
 

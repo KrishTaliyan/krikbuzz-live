@@ -4,15 +4,21 @@ import helmet from 'helmet';
 import { config } from './config/env.js';
 import apiRouter from './routes/index.js';
 import { errorHandler, notFound } from './middleware/errorHandler.js';
+import { ChatService } from './services/chat.service.js';
+import { LlmClient } from './services/llmClient.js';
+import { Moderator } from './services/moderation.service.js';
 
 // Builds the Express app without starting a server or connecting to the database.
 // Keeping this separate from index.js lets tests call the routes with Supertest.
 // `simulators` maps matchId → running MatchSimulator (used by the admin /simulate route).
 // `hub` is the WebSocket hub; index.js sets it once the HTTP server exists (used by /api/status).
-export function createApp({ simulators = new Map(), hub = null } = {}) {
+// `chat` is the chat service; by default it moderates with the AI provider from the config
+// (tests pass one with a fake AI).
+export function createApp({ simulators = new Map(), hub = null, chat = createChatService() } = {}) {
   const app = express();
   app.locals.simulators = simulators;
   app.locals.hub = hub;
+  app.locals.chat = chat;
 
   // Standard security headers. The API is called from a different origin (the Vercel
   // frontend), so responses must be readable cross-origin.
@@ -26,4 +32,8 @@ export function createApp({ simulators = new Map(), hub = null } = {}) {
   app.use(errorHandler);
 
   return app;
+}
+
+export function createChatService() {
+  return new ChatService({ moderator: new Moderator({ llm: new LlmClient(config.ai) }) });
 }

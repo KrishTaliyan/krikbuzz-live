@@ -45,6 +45,15 @@ export const config = {
   // The brief requires at least one ball every 3 s; 2.5 s leaves a safety margin for timer jitter.
   simulatorEnabled: process.env.SIMULATOR_ENABLED !== 'false',
   simulatorIntervalMs: Number(process.env.SIMULATOR_INTERVAL_MS ?? 2500),
+  // AI provider: any OpenAI-compatible chat-completions API (Groq, Google Gemini's OpenAI
+  // endpoint, …). Without a key and a model the AI is "unavailable": chat messages are held
+  // instead of being published unchecked (see services/chat.service.js).
+  ai: {
+    apiKey: process.env.AI_API_KEY ?? '',
+    baseUrl: (process.env.AI_BASE_URL ?? 'https://api.groq.com/openai/v1').replace(/\/+$/, ''),
+    model: process.env.AI_MODEL ?? '',
+    timeoutMs: Number(process.env.AI_TIMEOUT_MS ?? 6000),
+  },
 };
 
 // Called once at startup. Failing fast with a clear message is better than
