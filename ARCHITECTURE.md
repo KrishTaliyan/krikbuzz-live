@@ -314,6 +314,14 @@ told about it (section 6), so if a fan has seen the first ball of an over, the s
 the prediction is refused. An over locks on its first delivery, even a wide or no-ball. The request
 does not carry a game number: the demo match loops, so the server attaches the game being played.
 
+**On the fan's device** the prediction card offers the over after the one being bowled, worked out
+from the latest ball with the same rule as the server (`utils/predictions.js` mirrors
+`nextPredictableOver`). The server's check is the one that counts: if a pick is refused, the card
+shows the server's message and reloads the fan's predictions. Points shown on screen always come
+from the server. When a `leaderboard` message arrives, the card and the Leaderboard tab update at
+once; each signed-in fan then fetches their own points and rank after a random delay of up to 2 s,
+so thousands of fans do not all call the server in the same instant.
+
 **One prediction per fan per over** is enforced by a unique index, not by a "has this fan already
 predicted?" query, which two simultaneous requests could both pass. A test sends 10 requests from the
 same fan at once: exactly one is stored, the other nine get 409.

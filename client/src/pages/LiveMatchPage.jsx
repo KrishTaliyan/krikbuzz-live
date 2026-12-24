@@ -6,17 +6,22 @@ import Tabs from '../components/Tabs.jsx';
 import BallFeed from '../components/match/BallFeed.jsx';
 import CatchUpToast from '../components/match/CatchUpToast.jsx';
 import CreasePanel from '../components/match/CreasePanel.jsx';
+import LeaderboardPanel from '../components/match/LeaderboardPanel.jsx';
+import PredictionCard from '../components/match/PredictionCard.jsx';
 import ScorecardPanel from '../components/match/ScorecardPanel.jsx';
 import ScorePanel from '../components/match/ScorePanel.jsx';
 import ThisOver from '../components/match/ThisOver.jsx';
 import { useLiveMatch } from '../hooks/useLiveMatch.js';
+import { usePredictions } from '../hooks/usePredictions.js';
 import { ballKind, describeBall, endsInnings } from '../utils/cricket.js';
+import { nextOverToPredict } from '../utils/predictions.js';
 
 export default function LiveMatchPage() {
   const { matchId } = useParams();
   const live = useLiveMatch(matchId);
   const [activeTab, setActiveTab] = useState('feed');
   const { refreshScoreboard } = live;
+  const predictions = usePredictions(matchId, { leaderboardUpdate: live.leaderboardUpdate, connection: live.connection });
 
   // The scorecard tab shows the server's full scoreboard; fetch a fresh one when it is opened.
   useEffect(() => {
@@ -27,6 +32,11 @@ export default function LiveMatchPage() {
   // Celebrate only balls that arrived live, not ones replayed after a reconnect.
   const momentBall = latestBall && live.liveSince !== null && latestBall.seq > live.liveSince ? latestBall : null;
   const announcement = useMemo(() => describeMoment(momentBall, live.match), [momentBall, live.match]);
+  const oversPerInnings = live.match?.oversPerInnings;
+  const nextOver = useMemo(
+    () => (oversPerInnings ? nextOverToPredict(latestBall, oversPerInnings) : null),
+    [latestBall, oversPerInnings],
+  );
 
   if (live.phase === 'loading') {
     return (
@@ -68,6 +78,15 @@ export default function LiveMatchPage() {
         <CreasePanel latestBall={latestBall} />
         <ThisOver balls={live.balls} latestBall={latestBall} />
       </div>
+      <PredictionCard
+        target={nextOver}
+        latestBall={latestBall}
+        predictions={predictions.predictions}
+        submit={predictions.submit}
+        submitting={predictions.submitting}
+        submitError={predictions.submitError}
+        clearSubmitError={predictions.clearSubmitError}
+      />
       <Tabs
         label="Match details"
         activeId={activeTab}
@@ -75,6 +94,11 @@ export default function LiveMatchPage() {
         tabs={[
           { id: 'feed', label: 'Ball by ball', content: <BallFeed balls={live.balls} /> },
           { id: 'scorecard', label: 'Scorecard', content: <ScorecardPanel scoreboard={live.scoreboard} /> },
+          {
+            id: 'leaderboard',
+            label: 'Leaderboard',
+            content: <LeaderboardPanel board={predictions.board} onRetry={predictions.retryBoard} />,
+          },
         ]}
       />
       {/* Screen readers hear wickets, boundaries and innings changes, not every single ball. */}

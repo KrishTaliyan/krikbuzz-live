@@ -15,6 +15,7 @@ const initialState = {
   watching: null,
   catchUp: null, // { count, id } shown after a reconnect replay
   liveSince: null, // seq of the last replayed ball; balls after it arrived live (used for animations)
+  leaderboardUpdate: null, // the latest { type: 'leaderboard', … } message, pushed after an over is scored
 };
 
 function reducer(state, action) {
@@ -50,6 +51,8 @@ function reducer(state, action) {
       return { ...state, connection: action.status };
     case 'PRESENCE':
       return { ...state, watching: action.watching };
+    case 'LEADERBOARD':
+      return { ...state, leaderboardUpdate: { ...action.message, id: Date.now() } };
     default:
       return state;
   }
@@ -129,6 +132,8 @@ export function useLiveMatch(matchId) {
           hasBeenLive = true;
         } else if (message.type === 'presence') {
           dispatch({ type: 'PRESENCE', watching: message.watching });
+        } else if (message.type === 'leaderboard') {
+          dispatch({ type: 'LEADERBOARD', message });
         }
       };
 
