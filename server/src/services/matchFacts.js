@@ -161,6 +161,7 @@ export function buildMatchFacts(match, scoreboard, balls) {
     }
 
     add(`${name}: score`, `${innings.runs}/${innings.wickets} after ${innings.overs} overs`);
+    add(`${name}: wickets fallen`, plural(innings.wickets, 'wicket'));
     add(`${name}: run rate`, `${innings.runRate.toFixed(2)} runs per over`);
     const { extras } = innings;
     add(
@@ -203,14 +204,7 @@ export function buildMatchFacts(match, scoreboard, balls) {
     add(`${name}: most expensive over`, costliest);
 
     if (innings === current && live) {
-      const completed = overs.filter((over) => over.legalBalls === BALLS_PER_OVER);
-      const lastOver = completed.at(-1);
-      if (lastOver) {
-        add(
-          'Last completed over',
-          `the ${ordinal(lastOver.over + 1)} over, ${plural(lastOver.runs, 'run')} and ${plural(lastOver.wickets, 'wicket')}, bowled by ${lastOver.bowler}`,
-        );
-      }
+      add('Current run rate', `${innings.runRate.toFixed(2)} runs per over`);
       const overNow = Math.floor(innings.legalBalls / BALLS_PER_OVER);
       const thisOver = inningsBalls.filter((ball) => ball.over === overNow);
       add(
@@ -251,6 +245,22 @@ export function buildMatchFacts(match, scoreboard, balls) {
     }
   }
 
+  // "What happened in the last over?": the latest over that was completed, ball by ball.
+  const overEnd = [...balls]
+    .reverse()
+    .find((ball) => isLegalDelivery(ball.extraType) && ball.scoreAfter.legalBalls > 0 && ball.scoreAfter.legalBalls % BALLS_PER_OVER === 0);
+  if (overEnd) {
+    const overBalls = balls.filter((ball) => ball.innings === overEnd.innings && ball.over === overEnd.over);
+    const runs = overBalls.reduce((sum, ball) => sum + ball.runs + ball.extras, 0);
+    const wickets = overBalls.filter((ball) => ball.wicket).length;
+    add(
+      'Last completed over',
+      `the ${ordinal(overEnd.over + 1)} over of the ${INNINGS_NAMES[overEnd.innings].toLowerCase()}, bowled by ${overEnd.bowler}: ` +
+        `${overBalls.map(deliveryLabel).join(', ')} (${plural(runs, 'run')}, ${plural(wickets, 'wicket')}), ` +
+        `${overEnd.battingTeam} ${overEnd.scoreAfter.runs}/${overEnd.scoreAfter.wickets} at the end of it`,
+    );
+  }
+
   if (lastBall) {
     add('Last ball', `${lastBall.over}.${lastBall.ball} overs, ${describeDelivery(lastBall)}`);
     add('Bowler of the last ball', lastBall.bowler);
@@ -265,6 +275,10 @@ export function buildMatchFacts(match, scoreboard, balls) {
       'Top scorer of the game so far',
       topScorers(allBatters, (batter) => `${batter.name} (${batter.team}), ${batterSummary(batter)}`),
     );
+    const sixes = allBatters.reduce((sum, batter) => sum + batter.sixes, 0);
+    const fours = allBatters.reduce((sum, batter) => sum + batter.fours, 0);
+    add('Sixes hit in this game so far', plural(sixes, 'six', 'sixes'));
+    add('Fours hit in this game so far', plural(fours, 'four'));
     for (const [label, key, word, pluralWord] of [
       ['Most sixes by one batter', 'sixes', 'six', 'sixes'],
       ['Most fours by one batter', 'fours', 'four', 'fours'],

@@ -46,7 +46,7 @@ async function start() {
   console.log(
     llm.configured
       ? `[ai] ${new URL(config.ai.baseUrl).host}, model ${config.ai.model}`
-      : '[ai] AI_API_KEY or AI_MODEL not set: chat messages are held, Ask is unavailable and there is no commentary',
+      : '[ai] AI_API_KEY or AI_MODEL not set: chat messages are held, Ask is unavailable and commentary uses template lines',
   );
   // We create the HTTP server ourselves (instead of app.listen) so the WebSocket
   // hub can share the same port: ws://<host>/ws upgrades on this server.

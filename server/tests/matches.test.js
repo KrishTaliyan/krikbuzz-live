@@ -114,6 +114,7 @@ describe('GET /api/matches/:id/balls?since=<seq>', () => {
         'bowler',
         'bowlingTeam',
         'commentary',
+        'commentarySource',
         'createdAt',
         'dismissedBatter',
         'extraType',

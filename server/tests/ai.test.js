@@ -5,6 +5,7 @@ import { createApp } from '../src/app.js';
 import { Ball } from '../src/models/Ball.js';
 import { AskService, checkAnswer, parseAnswerReply, REFUSAL, selectFacts, UNVERIFIED } from '../src/services/ask.service.js';
 import { checkCommentary, Commentator, deliveryFacts, saveCommentaryOnBall } from '../src/services/commentary.service.js';
+import { resultAfterBall, templateLine } from '../src/services/commentaryTemplates.js';
 import { findNumbers, findUngroundedNumber, findUnknownName } from '../src/services/grounding.js';
 import { AiUnavailableError } from '../src/services/llmClient.js';
 import { loadCurrentGame } from '../src/services/match.service.js';
@@ -136,6 +137,20 @@ describe('match facts (the statistics layer)', () => {
     }
     const bestPair = Math.max(...pairs.values());
     expect(factValue(sheet, 'First innings: highest partnership')).toMatch(new RegExp(`^${bestPair} runs? off `));
+
+    expect(factValue(sheet, 'First innings: wickets fallen')).toMatch(new RegExp(`^${firstWickets} wickets?$`));
+    const allSixes = balls.filter((ball) => ball.runs === 6).length;
+    expect(factValue(sheet, 'Sixes hit in this game so far')).toMatch(new RegExp(`^${allSixes} six(es)?$`));
+
+    // The last completed over, ball by ball: the newest ball that was the 6th legal ball of an over.
+    const chaseLegal = second.filter((ball) => !['wide', 'noball'].includes(ball.extraType));
+    const lastOverNumber = Math.floor(chaseLegal.length / 6) - 1; // 0-based, completed overs only
+    const lastOverBalls = second.filter((ball) => ball.over === lastOverNumber);
+    const lastOverRuns = lastOverBalls.reduce((sum, ball) => sum + ball.runs + ball.extras, 0);
+    expect(factValue(sheet, 'Last completed over')).toMatch(
+      new RegExp(`^the ${lastOverNumber + 1}(st|nd|rd|th) over of the second innings, bowled by ${lastOverBalls[0].bowler}: .+ \\(${lastOverRuns} runs?, `),
+    );
+    expect(factValue(sheet, 'Last completed over').split(': ')[1].split(' (')[0].split(', ')).toHaveLength(lastOverBalls.length);
 
     // Labels never contain digits, so any digit the AI writes itself can be detected.
     expect(sheet.facts.every((fact) => !/\d/.test(fact.label))).toBe(true);
@@ -434,6 +449,28 @@ describe('commentary checks', () => {
   });
 });
 
+describe('template commentary (the fallback)', () => {
+  it('passes the same checks as AI lines on every ball of a whole game, in one short line', async () => {
+    const balls = [];
+    while (!simulator.scoreboard.result) balls.push(await simulator.simulateNextBall());
+    const problems = [];
+    const lines = balls.map((ball) => {
+      const line = templateLine(ball, DEMO_MATCH);
+      const problem = checkCommentary(line, ball, deliveryFacts(ball, DEMO_MATCH), ALL_PLAYERS);
+      if (problem) problems.push(`ball ${ball.seq}: ${line} → ${problem}`);
+      return line;
+    });
+    expect(problems).toEqual([]);
+    expect(Math.max(...lines.map((line) => line.length))).toBeLessThanOrEqual(160);
+    expect(new Set(lines).size).toBeGreaterThan(balls.length / 2); // varied, not one phrase repeated
+    // The game really covered the interesting cases.
+    for (const kind of [(b) => b.wicket, (b) => b.runs === 6, (b) => b.runs === 4, (b) => b.extraType === 'wide']) {
+      expect(balls.some(kind)).toBe(true);
+    }
+    expect(lines.at(-1)).toContain(`That's the match: ${resultAfterBall(balls.at(-1))}!`);
+  });
+});
+
 describe('commentator', () => {
   let llm;
   let commentator;
@@ -447,6 +484,8 @@ describe('commentator', () => {
         text: `What a contest between ${bowler} and ${batter}`,
       })),
     });
+  const sources = () => sent.map(({ message }) => message.source);
+  const storedSources = async () => (await Ball.find().sort({ seq: 1 }).lean()).map((ball) => ball.commentarySource);
 
   function startCommentator(options = {}) {
     commentator = new Commentator({ llm, events, viewerCount: () => 1, perMinute: 6000, perDay: 1000, ...options });
@@ -464,11 +503,11 @@ describe('commentator', () => {
     commentator = null;
   });
 
-  it('saves a line on its ball, then sends it to fans as a separate commentary event', async () => {
+  it('saves an AI line on its ball, then sends it to fans as a separate commentary event', async () => {
     // Records the order of "stored in MongoDB" and "sent to fans".
     const order = [];
-    const saveLine = async (ball, text) => {
-      const saved = await saveCommentaryOnBall(ball, text);
+    const saveLine = async (ball, text, source) => {
+      const saved = await saveCommentaryOnBall(ball, text, source);
       order.push('saved');
       return saved;
     };
@@ -485,15 +524,16 @@ describe('commentator', () => {
       game: 1,
       ballSeq: delivered.seq,
       text: `What a contest between ${delivered.bowler} and ${delivered.batter}`,
+      source: 'ai',
     });
     expect(message).not.toHaveProperty('seq'); // only ball messages carry seq
     expect(order).toEqual(['saved', 'sent']);
-    expect((await Ball.findOne({ seq: delivered.seq }).lean()).commentary).toBe(message.text);
+    expect(await Ball.findOne({ seq: delivered.seq }).lean()).toMatchObject({ commentary: message.text, commentarySource: 'ai' });
 
     // A fan replaying missed balls gets the line with its ball.
     const app = createApp({ llm });
     const replay = await request(app).get('/api/matches/demo/balls?since=0');
-    expect(replay.body.balls[0].commentary).toBe(message.text);
+    expect(replay.body.balls[0]).toMatchObject({ commentary: message.text, commentarySource: 'ai' });
   });
 
   it('never holds up the feed while the AI is slow', async () => {
@@ -510,6 +550,7 @@ describe('commentator', () => {
     llm.respond = safeLines;
     release();
     await waitFor(() => sent.length === 5); // the late reply still lands, the queued balls follow
+    expect(sources()).toEqual(['ai', 'ai', 'ai', 'ai', 'ai']);
   });
 
   it('batches balls that arrive while a call is running into the next call', async () => {
@@ -527,7 +568,7 @@ describe('commentator', () => {
     await waitFor(() => sent.length === 4);
     expect(llm.complete).toHaveBeenCalledTimes(2);
     expect(llm.complete.mock.calls[1][0].user.match(/Delivery seq/g)).toHaveLength(3);
-    expect(await Ball.countDocuments({ commentary: { $ne: null } })).toBe(4);
+    expect(await storedSources()).toEqual(['ai', 'ai', 'ai', 'ai']);
   });
 
   it('keeps to the per-minute budget: later balls wait for the next slot', async () => {
@@ -537,62 +578,109 @@ describe('commentator', () => {
     await bowl(3);
     await sleep(300);
     expect(llm.complete).toHaveBeenCalledTimes(1);
-    expect(commentator.status()).toMatchObject({ callsToday: 1, generated: 1 });
+    expect(sent).toHaveLength(1); // the other three are waiting for the next call, not given up on
+    expect(commentator.status()).toMatchObject({ callsToday: 1, aiLines: 1 });
   });
 
-  it('stops at the daily cap', async () => {
+  it('after the daily cap, balls get template lines', async () => {
     startCommentator({ perDay: 1 });
     await bowl(1);
     await waitFor(() => sent.length === 1);
     await bowl(3);
-    await sleep(100);
+    await waitFor(() => sent.length === 4);
     expect(llm.complete).toHaveBeenCalledTimes(1);
-    expect(commentator.status().overBudget).toBe(3);
+    expect(sources()).toEqual(['ai', 'template', 'template', 'template']);
+    expect(commentator.status()).toMatchObject({ overBudget: 3, aiLines: 1, templateLines: 3 });
   });
 
-  it('only calls the AI while someone is watching', async () => {
+  it('only calls the AI while someone is watching; unwatched balls get template lines', async () => {
     startCommentator({ viewerCount: () => 0 });
-    await bowl(3);
-    await sleep(100);
+    const balls = await bowl(3);
+    await waitFor(() => sent.length === 3);
     expect(llm.complete).not.toHaveBeenCalled();
+    expect(sources()).toEqual(['template', 'template', 'template']);
+    expect(sent[0].message.text).toBe(templateLine(balls[0], DEMO_MATCH));
     expect(commentator.status().noViewers).toBe(3);
   });
 
-  it('leaves balls without commentary when the AI is unavailable', async () => {
+  it('falls back to template lines when the AI is unavailable or not configured', async () => {
     llm.down = true;
     startCommentator();
     await bowl(2);
-    await waitFor(() => commentator.status().aiUnavailable === 2);
+    await waitFor(() => sent.length === 2);
     expect(llm.complete).not.toHaveBeenCalled();
-    expect(sent).toEqual([]);
-    expect(await Ball.countDocuments({ commentary: { $ne: null } })).toBe(0);
-  });
+    expect(await storedSources()).toEqual(['template', 'template']);
 
-  it('drops a line that fails a check: it is never saved or sent', async () => {
-    llm.respond = ({ user }) => JSON.stringify({ lines: [{ seq: Number(user.match(/seq (\d+)/)[1]), text: 'Huge SIX into the stands, 250 up!' }] });
+    await commentator.stop();
+    llm.down = false;
+    llm.configured = false;
     startCommentator();
     await bowl(1);
-    await waitFor(() => commentator.status().rejected === 1);
-    expect(sent).toEqual([]);
-    expect(await Ball.countDocuments({ commentary: { $ne: null } })).toBe(0);
+    await waitFor(() => sent.length === 3);
+    expect(llm.complete).not.toHaveBeenCalled();
+    expect(commentator.status()).toMatchObject({ aiEnabled: false, templateLines: 1 });
   });
 
-  it('when a fan arrives, also comments the last few balls bowled while nobody watched (once a minute)', async () => {
+  it('never throws into the ball event, even when a template line cannot be built', async () => {
+    llm.configured = false;
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    startCommentator();
+    const [delivered] = await bowl(1);
+    await waitFor(() => sent.length === 1);
+    // A ball of a match the server does not know: building its line fails, but only in the background.
+    expect(() => events.emit('ball', { ...delivered, matchId: 'no-such-match', seq: delivered.seq + 1 })).not.toThrow();
+    await commentator.idle();
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('template line not saved'), expect.anything());
+    expect(sent).toHaveLength(1);
+    warn.mockRestore();
+  });
+
+  it('never shows an AI line that fails a check: the ball gets its template line instead', async () => {
+    llm.respond = ({ user }) => JSON.stringify({ lines: [{ seq: Number(user.match(/seq (\d+)/)[1]), text: 'Huge SIX into the stands, 250 up!' }] });
+    startCommentator();
+    const [delivered] = await bowl(1);
+    await waitFor(() => sent.length === 1);
+    expect(commentator.status().rejected).toBe(1);
+    expect(sent[0].message).toMatchObject({ source: 'template', text: templateLine(delivered, DEMO_MATCH) });
+    expect(JSON.stringify(await Ball.find().lean())).not.toContain('250 up');
+  });
+
+  it('falls back to template lines when the AI reply is unusable', async () => {
+    llm.respond = () => 'Sorry, I cannot help with that.';
+    startCommentator();
+    await bowl(2);
+    await waitFor(() => sent.length === 2);
+    expect(sources()).toEqual(['template', 'template']);
+    expect(commentator.status().failed).toBeGreaterThanOrEqual(1);
+  });
+
+  it('when a fan arrives, AI lines replace the template lines of balls bowled just before (once a minute)', async () => {
     let watching = 0;
     startCommentator({ viewerCount: () => watching });
     const earlier = await bowl(3);
-    await sleep(50);
-    expect(llm.complete).not.toHaveBeenCalled();
+    await waitFor(() => sent.length === 3);
+    expect(sources()).toEqual(['template', 'template', 'template']);
 
     watching = 1;
     events.emit('fan_joined', { matchId: 'demo' });
-    await waitFor(() => sent.length === 3);
-    expect(sent.map(({ message }) => message.ballSeq)).toEqual(earlier.map((ball) => ball.seq));
+    await waitFor(() => sent.length === 6);
+    expect(sent.slice(3).map(({ message }) => [message.ballSeq, message.source])).toEqual(earlier.map((ball) => [ball.seq, 'ai']));
     expect(llm.complete).toHaveBeenCalledTimes(1); // one call for all three
+    expect(await storedSources()).toEqual(['ai', 'ai', 'ai']);
 
     events.emit('fan_joined', { matchId: 'demo' }); // another fan a moment later: nothing new to do
     await sleep(100);
     expect(llm.complete).toHaveBeenCalledTimes(1);
+  });
+
+  it('never lets a template line replace an AI line', async () => {
+    const [delivered] = await bowl(1);
+    expect(await saveCommentaryOnBall(delivered, 'Template first', 'template')).toBe(true);
+    expect(await saveCommentaryOnBall(delivered, 'Second template', 'template')).toBe(false);
+    expect(await saveCommentaryOnBall(delivered, 'AI line', 'ai')).toBe(true);
+    expect(await saveCommentaryOnBall(delivered, 'Late template', 'template')).toBe(false);
+    expect(await saveCommentaryOnBall(delivered, 'Another AI line', 'ai')).toBe(false);
+    expect(await Ball.findOne({ seq: delivered.seq }).lean()).toMatchObject({ commentary: 'AI line', commentarySource: 'ai' });
   });
 
   it('writes one line for a ball that is announced twice', async () => {

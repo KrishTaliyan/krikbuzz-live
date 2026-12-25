@@ -108,7 +108,7 @@ protected request.
 | Collection | Fields | Indexes and rules |
 | --- | --- | --- |
 | `users` | `name`, `email`, `passwordHash` (never selected by default), `role` (`fan` \| `admin`), timestamps | **unique** `email` (stored lower-case), so two concurrent signups with the same email cannot both succeed |
-| `balls` | `matchId`, `seq`, `game`, `innings`, `over` (0-based), `ball` (1–6), `battingTeam`, `bowlingTeam`, `batter`, `nonStriker`, `bowler`, `runs` (off the bat), `extras`, `extraType` (`wide` \| `noball` \| `bye` \| `legbye` \| null), `wicket`, `wicketType`, `dismissedBatter`, `freeHit`, `scoreAfter` {runs, wickets, legalBalls, overs, runRate, target, batters at the crease (striker first), bowler figures}, `commentary` (the AI line, set once, only after it passed its checks; null otherwise), `createdAt` | **unique** `(matchId, seq)`: the database refuses a reused seq; `(matchId, game, seq)` for loading one game in order |
+| `balls` | `matchId`, `seq`, `game`, `innings`, `over` (0-based), `ball` (1–6), `battingTeam`, `bowlingTeam`, `batter`, `nonStriker`, `bowler`, `runs` (off the bat), `extras`, `extraType` (`wide` \| `noball` \| `bye` \| `legbye` \| null), `wicket`, `wicketType`, `dismissedBatter`, `freeHit`, `scoreAfter` {runs, wickets, legalBalls, overs, runRate, target, batters at the crease (striker first), bowler figures}, `commentary` (the line under the ball, only after it passed its checks; null until then), `commentarySource` (`ai` \| `template` \| null: an AI line may replace a template line, never the reverse), `createdAt` | **unique** `(matchId, seq)`: the database refuses a reused seq; `(matchId, game, seq)` for loading one game in order |
 | `predictions` | `matchId`, `userId`, `game` (set by the server), `innings`, `over` (0-based, like balls), `bucket` (`0-5` \| `6-10` \| `11+`), `status` (`pending` \| `scored` \| `void`), and, written only by the scorer: `points`, `actualRuns`, `actualBucket`, `scoredAt`; `createdAt` | **unique** `(matchId, userId, game, innings, over)`: one prediction per fan per over even under concurrent requests; `(matchId, status)` for the scorer and the leaderboard; TTL on `createdAt` (7 days) |
 | `chatmessages` | `matchId`, `userId`, `userName` (at the time of posting), `text` (≤ 280), `status` (`visible` \| `held` \| `rejected` \| `expired`), `moderation` {`source`: `blocklist` \| `ai`, `category`}, `createdAt` | `(matchId, status, createdAt)` for chat history; `(status, createdAt)` for the held-message retry; TTL on `createdAt` (3 days) |
 
@@ -421,8 +421,9 @@ sequenceDiagram
     C->>AI: facts of the queued balls
     AI-->>C: one line per ball (JSON)
     C->>C: check each line against its ball's facts
-    C->>DB: save line on ball n (only if it has none)
-    C->>H: { type: 'commentary', ballSeq: n, text }
+    C->>DB: save line on ball n (only if it has no AI line)
+    C->>H: { type: 'commentary', ballSeq: n, text, source: 'ai' }
+    Note over C,H: AI unavailable, over budget, nobody watching<br/>or a failed check → a template line instead
 ```
 
 - **Separate from the feed.** The commentator listens to the same event as the hub but only queues
@@ -434,13 +435,19 @@ sequenceDiagram
 - **Checks** (`checkCommentary`): every number, in digits or words, must be in that ball's facts;
   every name must be a player on that ball or a team (another real player, or an unknown name in the
   middle of a sentence, fails); no wicket words on a ball without a wicket, and the right kind of
-  dismissal on a wicket; "six", "four" and "boundary" only on such balls. A failing line is dropped
-  and counted in `/api/status`.
+  dismissal on a wicket; "six", "four" and "boundary" only on such balls. A failing line is never
+  shown; it is counted in `/api/status` and the ball gets a template line instead.
 - **Budget**: calls only while at least one fan is connected, evenly spaced
   (`AI_COMMENTARY_PER_MINUTE`, default 6, so batches form by themselves at 24 balls a minute) and
   capped per day (`AI_COMMENTARY_PER_DAY`, default 1500). When a fan connects, up to 6 balls from
   the previous 2 minutes are commented too (at most once a minute).
-- **Failure**: no line for that ball; the ball and its factual description are already with fans.
+- **Failure**: the server writes the line itself (`commentaryTemplates.js`): a few phrasings per
+  kind of ball (wicket by type, six, four, dot, extras), plus the context that matters (a fifty or
+  hundred, the chase at the end of an over or after a wicket, the result on the last ball), filled
+  only from that ball's stored data. It is stored and sent with `source: 'template'` and shown
+  without the "AI" tag. The database write enforces the order: a template is only written to a ball
+  with no line, an AI line to a ball without an AI line, so a late template can never overwrite an AI
+  line. The ball and its factual description are already with fans either way.
 
 ### Ask the match
 
@@ -522,8 +529,9 @@ to Redis.
 | Chat messages held, not published, when the AI cannot moderate | Nothing unmoderated ever reaches other fans | Chat pauses during an AI outage; held messages expire after 10 minutes |
 | Chat rate limit kept in memory | Exact and race-free in one process; no extra service | Resets on restart; needs Redis once there are several instances |
 | Ask answers written with placeholders the server fills in | The AI cannot put a wrong number in front of a fan, even if it misreads the facts or is talked round | A question that needs arithmetic not already in the facts is refused; a small model sometimes needs its second try |
-| Commentary checked with simple rules (numbers, names, wicket and boundary words) | Catches the inventions that matter without a second AI call | Can drop a harmless line (e.g. "four" used in another sense) |
-| Commentary only while fans watch, within per-minute and per-day budgets | Fits free-tier quotas and leaves room for moderation and Ask | Balls bowled with nobody watching (beyond the 2-minute catch-up) keep only their factual line |
+| Commentary checked with simple rules (numbers, names, wicket and boundary words) | Catches the inventions that matter without a second AI call | Can reject a harmless line (e.g. "four" used in another sense); that ball gets a template line |
+| Template commentary when the AI cannot write a line | Every ball has commentary even with no key, no quota or nobody watching; it is labelled, never passed off as AI | Template lines repeat their phrasing more than an AI would |
+| Commentary only while fans watch, within per-minute and per-day budgets | Fits free-tier quotas and leaves room for moderation and Ask | Balls bowled with nobody watching (beyond the 2-minute catch-up) keep their template line |
 | Ask works without logging in, with one small shared quota | The contract does not require a token for Ask | Fans who are not logged in compete for 10 questions a minute |
 | Predictions kept 7 days (TTL index) | Storage stays bounded while the demo match runs for weeks | The leaderboard covers the last 7 days, not all time |
 | Render free plan kept awake by an uptime pinger, instead of a paid always-on instance | Free, as the challenge requires, and supports WebSockets | A Render restart drops every socket (clients reconnect and replay); if the pinger stops, the server sleeps after 15 min and the match pauses |

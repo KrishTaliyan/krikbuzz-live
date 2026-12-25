@@ -9,14 +9,17 @@
 // fan who is connected gets it live; nobody misses it in between (the same rule as for balls).
 //
 // Guardrails:
-// - Grounded: the AI gets only that ball's stored facts. A line is dropped if it contains a number
-//   that is not in those facts, a player who was not involved, or a wicket or boundary that did
-//   not happen.
+// - Grounded: the AI gets only that ball's stored facts. A line is rejected (and the ball gets a
+//   template line) if it contains a number that is not in those facts, a player who was not
+//   involved, or a wicket or boundary that did not happen.
 // - Within budget: AI calls only while someone is watching the match, at most `perMinute` and
 //   `perDay` of them (balls that queue up meanwhile share the next call), so commentary cannot use
 //   up the provider quota that chat moderation and Ask need.
-// - Failure: if the AI is down, slow or its line fails a check, that ball simply has no
-//   commentary. The ball itself and its factual description are already with every fan.
+// - Failure: when an AI line is not possible (AI not configured, down or over budget, nobody
+//   watching, a stale queue, or a line that failed its checks), the ball gets a template line
+//   written by our code from the same facts (commentaryTemplates.js), stored and sent with
+//   source 'template' so it is never passed off as AI. Every ball ends up with exactly one line;
+//   an AI line may later replace a template line (catch-up when a fan arrives), never the reverse.
 
 import { Ball, toBallDto } from '../models/Ball.js';
 import { findUngroundedNumber, findUnknownName, numbersIn } from './grounding.js';
@@ -24,7 +27,8 @@ import { AiUnavailableError } from './llmClient.js';
 import { findMatch } from './match.service.js';
 import { matchEvents } from './matchEvents.js';
 import { describeDelivery, plural } from './matchFacts.js';
-import { BALLS_PER_OVER, inningsIsOver, isLegalDelivery, MAX_WICKETS } from './scoreboard.service.js';
+import { resultAfterBall, templateLine } from './commentaryTemplates.js';
+import { BALLS_PER_OVER, inningsIsOver, isLegalDelivery } from './scoreboard.service.js';
 
 export const COMMENTARY_MAX_LENGTH = 160;
 const MAX_BATCH = 6; // balls per AI call at most
@@ -72,12 +76,7 @@ export function deliveryFacts(ball, match) {
 
   if (inningsIsOver(scoreAfter, match.oversPerInnings)) {
     facts.push('this ball ends the innings');
-    if (ball.innings === 2) {
-      const { runs, wickets, target } = scoreAfter;
-      if (runs >= target) facts.push(`${ball.battingTeam} win by ${plural(MAX_WICKETS - wickets, 'wicket')}`);
-      else if (runs === target - 1) facts.push('the match is tied');
-      else facts.push(`${ball.bowlingTeam} win by ${plural(target - 1 - runs, 'run')}`);
-    }
+    if (ball.innings === 2) facts.push(resultAfterBall(ball));
   } else {
     const overEnded = isLegalDelivery(ball.extraType) && scoreAfter.legalBalls % BALLS_PER_OVER === 0;
     if (overEnded) facts.push('this ball ends the over');
@@ -142,17 +141,26 @@ export function parseCommentaryReply(reply) {
   return { bySeq, inOrder };
 }
 
-// Stores a line on its ball, unless the ball already has one or no longer exists (old games are
-// deleted). Returns true if this call stored it.
-export async function saveCommentaryOnBall(ball, text) {
-  const result = await Ball.updateOne({ matchId: ball.matchId, seq: ball.seq, commentary: null }, { $set: { commentary: text } });
+// Stores a line on its ball. An AI line may replace a template line but never another AI line; a
+// template line only goes on a ball with no line at all. Nothing is stored on a ball that no longer
+// exists (old games are deleted). Returns true if this call stored the line.
+export async function saveCommentaryOnBall(ball, text, source) {
+  const filter =
+    source === 'ai'
+      ? { matchId: ball.matchId, seq: ball.seq, commentarySource: { $ne: 'ai' } }
+      : { matchId: ball.matchId, seq: ball.seq, commentary: null };
+  const result = await Ball.updateOne(filter, { $set: { commentary: text, commentarySource: source } });
   return result.modifiedCount === 1;
 }
 
-// The latest balls of a match that have no commentary yet, bowled in the last 2 minutes, oldest first.
-export async function findRecentBallsWithoutCommentary(matchId, limit) {
+// The latest balls of a match without an AI line (none, or a template line), bowled in the last
+// 2 minutes, oldest first.
+export async function findRecentBallsWithoutAiLine(matchId, limit) {
   const since = new Date(Date.now() - BACKFILL_WINDOW_MS);
-  const balls = await Ball.find({ matchId, commentary: null, createdAt: { $gte: since } }).sort({ seq: -1 }).limit(limit).lean();
+  const balls = await Ball.find({ matchId, commentarySource: { $ne: 'ai' }, createdAt: { $gte: since } })
+    .sort({ seq: -1 })
+    .limit(limit)
+    .lean();
   return balls.reverse().map(toBallDto);
 }
 
@@ -197,7 +205,7 @@ export class Commentator {
     events = matchEvents,
     viewerCount = () => 0,
     saveLine = saveCommentaryOnBall,
-    loadRecentBalls = findRecentBallsWithoutCommentary,
+    loadRecentBalls = findRecentBallsWithoutAiLine,
     perMinute = 6,
     perDay = 1500,
     now = Date.now,
@@ -217,7 +225,9 @@ export class Commentator {
     this.timer = null;
     this.running = null;
     this.stopped = false;
-    this.counts = { generated: 0, rejected: 0, failed: 0, aiUnavailable: 0, noViewers: 0, overBudget: 0, dropped: 0 };
+    this.templateWrites = new Set(); // template lines being saved (awaited by idle())
+    // Lines written, and why a ball got a template line instead of an AI line.
+    this.counts = { aiLines: 0, templateLines: 0, rejected: 0, failed: 0, aiUnavailable: 0, noViewers: 0, overBudget: 0, dropped: 0 };
     // Only queues the ball and returns: the simulator's emit() never waits for the AI.
     this.onBall = (ball) => this.enqueue(ball);
     this.onFanJoined = ({ matchId }) => {
@@ -239,9 +249,38 @@ export class Commentator {
     return this.idle();
   }
 
-  // Resolves when the current AI call (if any) has finished. Used by tests and on shutdown.
+  // Resolves when the current AI call and template writes have finished. Used by tests and on shutdown.
   async idle() {
-    while (this.running) await this.running;
+    while (this.running || this.templateWrites.size > 0) {
+      await Promise.all([this.running, ...this.templateWrites]);
+    }
+  }
+
+  // Writes the template line for balls that cannot get an AI line, counting why. Runs in the
+  // background (never awaited by the 'ball' event) and never throws.
+  fallBack(balls, reason) {
+    if (reason) this.counts[reason] += balls.length;
+    if (this.stopped) return;
+    for (const ball of balls) {
+      // Built inside the promise, so even a failure here cannot reach the simulator's emit().
+      const write = Promise.resolve()
+        .then(() => this.publish(ball, templateLine(ball, findMatch(ball.matchId)), 'template'))
+        .catch((error) => console.warn(`[commentary] ball ${ball.seq}: template line not saved:`, error.message))
+        .finally(() => this.templateWrites.delete(write));
+      this.templateWrites.add(write);
+    }
+  }
+
+  // Saves a line on its ball, then (only if it was saved) sends it to the match's fans.
+  async publish(ball, text, source) {
+    if (!(await this.saveLine(ball, text, source))) return false;
+    this.counts[source === 'ai' ? 'aiLines' : 'templateLines'] += 1;
+    // No `seq` here: only ball messages carry seq (see websocket/matchHub.js).
+    this.events.emit('broadcast', {
+      matchId: ball.matchId,
+      message: { type: 'commentary', matchId: ball.matchId, game: ball.game, ballSeq: ball.seq, text, source },
+    });
+    return true;
   }
 
   // A fan opened the match: balls bowled shortly before (while nobody was watching) get lines too,
@@ -256,24 +295,23 @@ export class Commentator {
   }
 
   enqueue(ball, { catchUp = false } = {}) {
-    if (this.stopped || !this.llm.configured) return;
+    if (this.stopped) return;
     if (this.waiting.some((entry) => entry.ball.matchId === ball.matchId && entry.ball.seq === ball.seq)) return;
     // Live balls arrive in order, so an older seq is a ball announced twice; catch-up balls are older on purpose.
     if (!catchUp && ball.seq <= (this.lastQueuedSeq.get(ball.matchId) ?? 0)) return;
     if (!catchUp) this.lastQueuedSeq.set(ball.matchId, ball.seq);
-    if (this.viewerCount(ball.matchId) === 0) {
-      this.counts.noViewers += 1;
-      return;
-    }
-    if (this.budget.exhausted()) {
-      this.counts.overBudget += 1;
-      return;
-    }
-    this.waiting.push({ ball, queuedAt: this.now() });
+    // A catch-up ball already has its template line, so it only ever goes to the AI.
+    const fallBack = (reason) => (catchUp ? undefined : this.fallBack([ball], reason));
+    if (!this.llm.configured) return fallBack('aiUnavailable');
+    if (this.viewerCount(ball.matchId) === 0) return fallBack('noViewers');
+    if (this.budget.exhausted()) return fallBack('overBudget');
+
+    this.waiting.push({ ball, queuedAt: this.now(), catchUp });
     this.waiting.sort((a, b) => a.ball.seq - b.ball.seq);
     if (this.waiting.length > MAX_WAITING) {
-      this.waiting.shift();
-      this.counts.dropped += 1;
+      const [oldest] = this.waiting.splice(0, 1);
+      if (!oldest.catchUp) this.fallBack([oldest.ball], 'dropped');
+      else this.counts.dropped += 1;
     }
     this.schedule();
   }
@@ -295,29 +333,36 @@ export class Commentator {
 
   async runBatch() {
     const now = this.now();
+    const stale = this.waiting.filter((entry) => now - entry.queuedAt >= STALE_AFTER_MS);
     const fresh = this.waiting.filter((entry) => now - entry.queuedAt < STALE_AFTER_MS);
-    this.counts.dropped += this.waiting.length - fresh.length;
-    const batch = fresh.slice(0, MAX_BATCH).map((entry) => entry.ball);
+    this.fallBack(stale.filter((entry) => !entry.catchUp).map((entry) => entry.ball), 'dropped');
+    const entries = fresh.slice(0, MAX_BATCH);
     this.waiting = fresh.slice(MAX_BATCH);
-    if (batch.length === 0) return;
+    if (entries.length === 0) return;
+    const batch = entries.map((entry) => entry.ball);
+    // Balls that end up without an AI line get their template line (catch-up balls already have one).
+    const live = (balls) => balls.filter((ball) => !entries.find((entry) => entry.ball === ball).catchUp);
 
     if (!this.llm.isAvailable() || this.budget.exhausted()) {
-      this.counts.aiUnavailable += batch.length;
+      this.fallBack(live(batch), 'aiUnavailable');
       return;
     }
     this.budget.take();
     try {
-      await this.comment(batch);
+      const withoutLine = await this.comment(batch);
+      this.fallBack(live(withoutLine));
     } catch (error) {
       if (error instanceof AiUnavailableError) {
-        this.counts.aiUnavailable += batch.length;
+        this.fallBack(live(batch), 'aiUnavailable');
       } else {
-        this.counts.failed += batch.length;
         console.warn('[commentary] unusable reply:', error.message);
+        this.fallBack(live(batch), 'failed');
       }
     }
   }
 
+  // Asks the AI for a line per ball and publishes the lines that pass their checks.
+  // Returns the balls that got no AI line (their line failed a check).
   async comment(batch) {
     const items = batch.map((ball) => {
       const match = findMatch(ball.matchId);
@@ -331,29 +376,26 @@ export class Commentator {
     });
     const lines = parseCommentaryReply(reply);
 
+    const withoutLine = [];
     for (const [index, { ball, match, facts }] of items.entries()) {
       const text = lines.bySeq.get(ball.seq) ?? lines.inOrder[index] ?? '';
       const problem = checkCommentary(text, ball, facts, match.teams.flatMap((team) => team.players));
       if (problem) {
         this.counts.rejected += 1;
-        console.warn(`[commentary] ball ${ball.seq}: line dropped, ${problem}`);
+        console.warn(`[commentary] ball ${ball.seq}: AI line dropped, ${problem}`);
+        withoutLine.push(ball);
         continue;
       }
-      if (!(await this.saveLine(ball, text))) continue;
-      this.counts.generated += 1;
-      // No `seq` here: only ball messages carry seq (see websocket/matchHub.js).
-      this.events.emit('broadcast', {
-        matchId: ball.matchId,
-        message: { type: 'commentary', matchId: ball.matchId, game: ball.game, ballSeq: ball.seq, text },
-      });
+      await this.publish(ball, text, 'ai');
     }
+    return withoutLine;
   }
 
   // For /api/status.
   status() {
     this.budget.rollDay();
     return {
-      enabled: this.llm.configured && this.perMinute > 0 && this.perDay > 0,
+      aiEnabled: this.llm.configured && this.perMinute > 0 && this.perDay > 0,
       perMinute: this.perMinute,
       perDay: this.perDay,
       callsToday: this.budget.usedToday,

@@ -19,8 +19,8 @@ const initialState = {
   liveSince: null, // seq of the last replayed ball; balls after it arrived live (used for animations)
   leaderboardUpdate: null, // the latest { type: 'leaderboard', … } message, pushed after an over is scored
   chatLive: [], // chat messages received over the WebSocket, oldest first (history comes from useChat)
-  // AI commentary that arrived after its ball: ball seq → line. (A line can even arrive before its
-  // ball during a replay, so it is kept by seq rather than written into the ball.)
+  // Commentary that arrived after its ball: ball seq → { text, source } ('ai' or 'template').
+  // A line can even arrive before its ball during a replay, so it is kept by seq, not in the ball.
   commentary: {},
 };
 
@@ -61,9 +61,11 @@ function reducer(state, action) {
       if (state.chatLive.some((message) => message.id === action.message.id)) return state;
       return { ...state, chatLive: [...state.chatLive, action.message].slice(-MAX_CHAT_KEPT) };
     case 'COMMENTARY': {
-      if (state.commentary[action.ballSeq] === action.text) return state;
+      const known = state.commentary[action.ballSeq];
+      if (known?.text === action.text) return state;
+      if (known?.source === 'ai' && action.source !== 'ai') return state; // an AI line is never replaced
       // Integer keys keep ascending order, so slicing keeps the newest balls' lines.
-      const entries = Object.entries({ ...state.commentary, [action.ballSeq]: action.text });
+      const entries = Object.entries({ ...state.commentary, [action.ballSeq]: { text: action.text, source: action.source } });
       return { ...state, commentary: Object.fromEntries(entries.slice(-MAX_COMMENTARY_KEPT)) };
     }
     case 'LEADERBOARD':
@@ -152,7 +154,7 @@ export function useLiveMatch(matchId) {
         } else if (message.type === 'chat') {
           dispatch({ type: 'CHAT', message: message.message });
         } else if (message.type === 'commentary') {
-          dispatch({ type: 'COMMENTARY', ballSeq: message.ballSeq, text: message.text });
+          dispatch({ type: 'COMMENTARY', ballSeq: message.ballSeq, text: message.text, source: message.source ?? 'ai' });
         }
       };
 

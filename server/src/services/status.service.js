@@ -19,7 +19,7 @@ export function findStalledSimulators(simulators, { now = Date.now(), limitMs })
 // database connection and that every live match is still bowling. Used by the uptime monitor, so
 // a stalled match raises an alert even while the server itself is responding.
 // AI health is reported but never makes the status "degraded": the app keeps working without the
-// AI (chat holds messages, Ask says it is unavailable, balls have no commentary).
+// AI (chat holds messages, Ask says it is unavailable, commentary uses template lines).
 export function describeAi({ llm, commentator, ask }) {
   if (!llm) return null;
   return {

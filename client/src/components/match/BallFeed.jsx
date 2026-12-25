@@ -5,8 +5,10 @@ import BallChip from './BallChip.jsx';
 const FEED_LENGTH = 36;
 
 // Ball-by-ball commentary feed, newest first, with an "end of over" line after each over.
-// Each ball has a factual line; the AI's line appears under it when it arrives (stored on the ball,
-// or pushed live as a separate message: `commentary` maps ball seq → line).
+// Each ball has a factual line, and a commentary line under it once it arrives (stored on the ball,
+// or pushed live as a separate message: `commentary` maps ball seq → { text, source }). Lines
+// written by the AI carry an "AI" tag; fallback lines written by the server from the ball data
+// (when the AI was not available) do not.
 export default function BallFeed({ balls, commentary = {} }) {
   const recent = balls.slice(-FEED_LENGTH).reverse();
 
@@ -20,7 +22,7 @@ export default function BallFeed({ balls, commentary = {} }) {
         {recent.map((ball) => {
           const kind = ballKind(ball);
           const endOfOver = !['wide', 'noball'].includes(ball.extraType) && ball.ball === 6;
-          const aiLine = ball.commentary ?? commentary[ball.seq];
+          const line = pickCommentary(ball, commentary[ball.seq]);
           return (
             <motion.li
               key={ball.seq}
@@ -47,15 +49,23 @@ export default function BallFeed({ balls, commentary = {} }) {
                   <p className={`text-sm ${kind === 'wicket' ? 'font-semibold text-red-400' : kind === 'six' || kind === 'four' ? 'font-semibold text-neon-300' : 'text-white'}`}>
                     {describeBall(ball)}
                   </p>
-                  {aiLine && (
-                    <motion.p initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.4 }} className="mt-1 text-sm text-ink-300">
-                      <span
-                        title="Written by AI from this ball's data"
-                        className="mr-1.5 rounded bg-ink-700 px-1 py-px align-[1px] text-[10px] font-bold tracking-wider text-neon-300"
-                      >
-                        AI
-                      </span>
-                      {aiLine}
+                  {line && (
+                    <motion.p
+                      key={line.source}
+                      initial={{ opacity: 0 }}
+                      animate={{ opacity: 1 }}
+                      transition={{ duration: 0.4 }}
+                      className="mt-1 text-sm text-ink-300"
+                    >
+                      {line.source === 'ai' && (
+                        <span
+                          title="Written by AI from this ball's data"
+                          className="mr-1.5 rounded bg-ink-700 px-1 py-px align-[1px] text-[10px] font-bold tracking-wider text-neon-300"
+                        >
+                          AI
+                        </span>
+                      )}
+                      {line.text}
                     </motion.p>
                   )}
                   {ball.freeHit && <p className="mt-1 text-xs font-semibold uppercase text-amber-300">Free hit</p>}
@@ -67,4 +77,11 @@ export default function BallFeed({ balls, commentary = {} }) {
       </AnimatePresence>
     </ol>
   );
+}
+
+// The line to show for a ball: the one stored on it (from the API or a replay) or the one pushed
+// live. An AI line wins over a template line, whichever arrived first.
+function pickCommentary(ball, live) {
+  const stored = ball.commentary ? { text: ball.commentary, source: ball.commentarySource ?? 'ai' } : null;
+  return [live, stored].find((line) => line?.source === 'ai') ?? live ?? stored;
 }

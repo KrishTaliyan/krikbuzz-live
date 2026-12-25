@@ -52,7 +52,11 @@ const ballSchema = new mongoose.Schema(
     freeHit: { type: Boolean, default: false },
     // Innings state right after this ball, so a client can show the score from any single ball.
     scoreAfter: { type: scoreAfterSchema, required: true },
-    commentary: { type: String, default: null }, // AI line, filled in later without blocking the feed
+    // One line of commentary, filled in after the ball was sent, without blocking the feed:
+    // 'ai' = written by the AI and checked against the ball's facts; 'template' = written by our code
+    // from the same facts when an AI line was not possible (see services/commentary.service.js).
+    commentary: { type: String, default: null },
+    commentarySource: { type: String, enum: ['ai', 'template', null], default: null },
   },
   { timestamps: { createdAt: true, updatedAt: false }, versionKey: false },
 );
@@ -113,6 +117,8 @@ export function toBallDto(document) {
         : null,
     },
     commentary: ball.commentary,
+    // Lines stored before sources were recorded were all written by the AI.
+    commentarySource: ball.commentarySource ?? (ball.commentary ? 'ai' : null),
     createdAt: ball.createdAt,
   };
 }
