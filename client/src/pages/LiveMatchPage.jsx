@@ -14,9 +14,11 @@ import SavedCopyNotice from '../components/match/SavedCopyNotice.jsx';
 import ScorecardPanel from '../components/match/ScorecardPanel.jsx';
 import ScorePanel from '../components/match/ScorePanel.jsx';
 import ThisOver from '../components/match/ThisOver.jsx';
+import WicketAlerts from '../components/match/WicketAlerts.jsx';
 import { useChat } from '../hooks/useChat.js';
 import { useLiveMatch } from '../hooks/useLiveMatch.js';
 import { usePredictions } from '../hooks/usePredictions.js';
+import { useWicketAlerts } from '../hooks/useWicketAlerts.js';
 import { ballKind, describeBall, endsInnings } from '../utils/cricket.js';
 import { nextOverToPredict } from '../utils/predictions.js';
 
@@ -27,6 +29,7 @@ export default function LiveMatchPage() {
   const { refreshScoreboard } = live;
   const predictions = usePredictions(matchId, { leaderboardUpdate: live.leaderboardUpdate, connection: live.connection });
   const chat = useChat(matchId, { chatLive: live.chatLive, connection: live.connection });
+  const wicketAlerts = useWicketAlerts(matchId);
 
   // The scorecard tab shows the server's full scoreboard; fetch a fresh one when it is opened.
   useEffect(() => {
@@ -94,6 +97,7 @@ export default function LiveMatchPage() {
         clearSubmitError={predictions.clearSubmitError}
       />
       <AskPanel matchId={matchId} />
+      <WicketAlerts alerts={wicketAlerts} />
       <Tabs
         label="Match details"
         activeId={activeTab}

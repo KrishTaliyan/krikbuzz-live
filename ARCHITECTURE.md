@@ -110,6 +110,7 @@ protected request.
 | `users` | `name`, `email`, `passwordHash` (never selected by default), `role` (`fan` \| `admin`), timestamps | **unique** `email` (stored lower-case), so two concurrent signups with the same email cannot both succeed |
 | `balls` | `matchId`, `seq`, `game`, `innings`, `over` (0-based), `ball` (1–6), `battingTeam`, `bowlingTeam`, `batter`, `nonStriker`, `bowler`, `runs` (off the bat), `extras`, `extraType` (`wide` \| `noball` \| `bye` \| `legbye` \| null), `wicket`, `wicketType`, `dismissedBatter`, `freeHit`, `scoreAfter` {runs, wickets, legalBalls, overs, runRate, target, batters at the crease (striker first), bowler figures}, `commentary` (the line under the ball, only after it passed its checks; null until then), `commentarySource` (`ai` \| `template` \| null: an AI line may replace a template line, never the reverse), `createdAt` | **unique** `(matchId, seq)`: the database refuses a reused seq; `(matchId, game, seq)` for loading one game in order |
 | `predictions` | `matchId`, `userId`, `game` (set by the server), `innings`, `over` (0-based, like balls), `bucket` (`0-5` \| `6-10` \| `11+`), `status` (`pending` \| `scored` \| `void`), and, written only by the scorer: `points`, `actualRuns`, `actualBucket`, `scoredAt`; `createdAt` | **unique** `(matchId, userId, game, innings, over)`: one prediction per fan per over even under concurrent requests; `(matchId, status)` for the scorer and the leaderboard; TTL on `createdAt` (7 days) |
+| `alertsubscriptions` | `matchId`, `userId`, `endpoint` (the browser's push service URL), `keys` {`p256dh`, `auth`}, `lastAlertAt`, timestamps | **unique** `(matchId, endpoint)`: one subscription per device; `(matchId, lastAlertAt)` to find devices due an alert; `userId` for the 5-device limit; TTL on `updatedAt` (30 days, renewed on every visit) |
 | `chatmessages` | `matchId`, `userId`, `userName` (at the time of posting), `text` (≤ 280), `status` (`visible` \| `held` \| `rejected` \| `expired`), `moderation` {`source`: `blocklist` \| `ai`, `category`}, `createdAt` | `(matchId, status, createdAt)` for chat history; `(status, createdAt)` for the held-message retry; TTL on `createdAt` (3 days) |
 
 `ensureIndexes()` builds every model's indexes at startup, before the server accepts traffic, so the
@@ -273,6 +274,49 @@ drained). Breaking the dedupe, the buffering or the register-first order each ma
    connection comes back, the socket replays every ball since the saved one and the full scorecard
    is fetched again. Each deploy installs a new service worker, which downloads the new files and
    deletes the old ones; the app is also installable (manifest and icons).
+
+### Wicket alerts (Web Push)
+
+A fan who is logged in can turn on wicket alerts on the match screen. The browser asks for
+permission, subscribes at its own push service (Google's for Chrome, Mozilla's for Firefox,
+Microsoft's for Edge, Apple's for Safari) with the server's public key, and the app sends that
+subscription to `POST /api/matches/:id/alerts`.
+
+```mermaid
+sequenceDiagram
+    participant Sim as Simulator
+    participant Alerts as AlertService
+    participant DB as MongoDB
+    participant Push as Browser push service
+    participant SW as Service worker (phone)
+    Sim->>Alerts: 'ball' event (already stored)
+    Alerts->>Alerts: wicket? otherwise stop
+    Alerts->>DB: devices for this match not alerted in the last 10 min
+    Alerts->>DB: mark them alerted now
+    Alerts->>Push: encrypted alert, signed with the private key (20 at a time)
+    Push->>SW: push event, even with the app closed
+    SW->>SW: show "WICKET · Team 30/1 (3.4 ov)"
+```
+
+- **Not too often.** At most one alert per device every 10 minutes
+  (`WICKET_ALERT_MIN_GAP_MS`). Devices are marked before the send, so two wickets on consecutive
+  balls can never both get through. Each alert has the same tag, so a newer one replaces an older
+  one still on screen.
+- **Off the match's path.** Alerts listen to the same event as the WebSocket hub, after the ball is
+  stored, and work through a queue of their own. A slow or failing push service never delays a ball
+  and never throws into the match loop.
+- **Cleanup.** A push service answering 404 or 410 means the subscription is gone (the fan
+  unsubscribed in browser settings, or reinstalled); it is deleted. Every visit renews the
+  subscription, and those not renewed for 30 days expire.
+- **Safe to receive.** The server only accepts endpoints at the known push services, so a fan cannot
+  make it send requests to another address. Up to 5 devices per fan. Removing a subscription needs
+  the fan's own token.
+- **Cost.** One small encrypted request (a few kilobytes, an estimate, not measured) per device per
+  alert, and with the 10-minute gap at most six alerts an hour, so even 1,000 subscribed devices
+  cost only a few MB of Render's bandwidth an hour. The keys live only in environment variables;
+  without them the feature is off and the app does not offer it.
+- **iPhone.** Safari only allows Web Push for apps added to the Home Screen, so on an iPhone the
+  card explains that step instead of a button that cannot work.
 
 ### Protecting the server
 
@@ -618,6 +662,9 @@ flowchart LR
   moderation (section 9). The AI key lives only in the server's environment.
 - Commentary and Ask: questions and ball facts are given to the AI as data between delimiters, and
   nothing the AI writes reaches a fan without the server's checks (section 10).
+- Wicket alerts: the private VAPID key is only in the server's environment; subscriptions are only
+  accepted for the browsers' push services, at most 5 per fan, and removed only with the fan's own
+  token (section 7).
 - Known gap: there is no login attempt throttling yet. It must not block the challenge's load test,
   which may sign up many users from one IP, so it will be keyed by email and count failures only.
 
@@ -648,6 +695,7 @@ flowchart LR
 | Gemini 3.5 Flash-Lite with a low reasoning level | Free, about 1.5 s a reply, and it passed our own checks when four models were compared | A free tier: about 15 calls a minute and 500 a day shared by moderation, commentary and Ask; Google may use free-tier prompts (match facts, fan questions, chat messages being moderated) to improve its products |
 | Ask works without logging in, with one small shared quota | The contract does not require a token for Ask | Fans who are not logged in compete for 10 questions a minute |
 | Predictions kept 7 days (TTL index) | Storage stays bounded while the demo match runs for weeks | The leaderboard covers the last 7 days, not all time |
+| Wicket alerts capped at one per device every 10 minutes | A fall of wickets stays one notification, and the cost stays bounded however many wickets fall | A fan may miss a wicket alert during a collapse; the app shows every ball when opened |
 | Render free plan kept awake by an uptime pinger, instead of a paid always-on instance | Free, as the challenge requires, and supports WebSockets | A Render restart drops every socket (clients reconnect and replay); if the pinger stops, the server sleeps after 15 min and the match pauses |
 
 ## 14. Running unattended until 31 Jan

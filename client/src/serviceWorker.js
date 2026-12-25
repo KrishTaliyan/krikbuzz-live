@@ -83,6 +83,40 @@ async function pageElseAppShell(request) {
   }
 }
 
+// Wicket alerts (Web Push): the server sends { title, body, url, tag }. A newer alert replaces an
+// older one still on screen (same tag), so a fan never sees a pile of them.
+self.addEventListener('push', (event) => {
+  let alert;
+  try {
+    alert = event.data.json();
+  } catch {
+    return;
+  }
+  event.waitUntil(
+    self.registration.showNotification(alert.title, {
+      body: alert.body,
+      tag: alert.tag,
+      renotify: true,
+      icon: '/icons/icon-192.png',
+      badge: '/icons/icon-192.png',
+      data: { url: alert.url ?? '/' },
+    }),
+  );
+});
+
+// Tapping an alert opens the match, in an open Krikbuzz tab if there is one.
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  const url = new URL(event.notification.data?.url ?? '/', self.location.origin).href;
+  event.waitUntil(
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((windows) => {
+      const open = windows.find((client) => new URL(client.url).origin === self.location.origin);
+      if (open) return open.navigate(url).then((client) => (client ?? open).focus());
+      return self.clients.openWindow(url);
+    }),
+  );
+});
+
 // Built files have a content hash in their name, so a cached copy never goes stale.
 async function fromCacheElseNetwork(request, url) {
   const cached = await caches.match(request, { cacheName: APP_CACHE });

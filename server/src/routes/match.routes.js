@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { getAlertSettings, subscribeToAlerts, unsubscribeFromAlerts } from '../controllers/alerts.controller.js';
 import { askQuestion } from '../controllers/ask.controller.js';
 import { listMessages, postMessage } from '../controllers/chat.controller.js';
 import { getBalls, getMatch, listMatches, simulate } from '../controllers/match.controller.js';
@@ -6,7 +7,14 @@ import { createPrediction, getLeaderboard, listMyPredictions } from '../controll
 import { optionalAuth, requireAuth, requireRole } from '../middleware/auth.js';
 import { validateBody } from '../middleware/validate.js';
 import { ROLES } from '../models/User.js';
-import { askSchema, chatMessageSchema, predictionSchema, simulateSchema } from '../validators/match.validators.js';
+import {
+  alertSubscribeSchema,
+  alertUnsubscribeSchema,
+  askSchema,
+  chatMessageSchema,
+  predictionSchema,
+  simulateSchema,
+} from '../validators/match.validators.js';
 
 const router = Router();
 
@@ -27,5 +35,10 @@ router.get('/:id/chat', listMessages);
 // M6: "Ask the match". Works without logging in (the contract does not require a token); fans
 // who are logged in get their own quota, everyone else shares a small one.
 router.post('/:id/ask', optionalAuth, validateBody(askSchema), askQuestion);
+
+// Bonus: wicket alerts (Web Push). Settings are public; turning alerts on or off needs a login.
+router.get('/:id/alerts', getAlertSettings);
+router.post('/:id/alerts', requireAuth, validateBody(alertSubscribeSchema), subscribeToAlerts);
+router.delete('/:id/alerts', requireAuth, validateBody(alertUnsubscribeSchema), unsubscribeFromAlerts);
 
 export default router;

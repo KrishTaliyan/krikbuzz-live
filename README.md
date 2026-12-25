@@ -51,6 +51,7 @@ continues from the balls stored in MongoDB.
 | M6 | AI commentary: one line per ball, written in the background (never delays the feed), checked against that ball's stored facts, saved on the ball and sent as a separate `commentary` message; when the AI cannot write one, a plain line is built from the same ball data and shown without the AI tag. "Ask the match": answers from facts the server calculates from MongoDB, the AI writes placeholders instead of numbers, unanswerable questions are refused, each answer shows the facts it used | ✅ Done (live on Gemini 3.5 Flash-Lite, checked on the live link on 25 Dec, see [AI features](#ai-features)) |
 | Bonus | Voice "Ask the match": ask with the microphone, hear the answer read aloud (browsers with speech support: Chrome, Edge, Safari) | ✅ Done (checked in a headless browser with the speech APIs stubbed; needs a real microphone to try by hand) |
 | Bonus | Offline scorecard (PWA): installable app; with no connection it opens from the phone and shows the last scorecard it saved, with the time it was saved, then catches up by itself when back online | ✅ Done (checked in a headless browser on a production build with both servers stopped: opens offline, saved scorecard and notice, catches up with no gaps; the browser reports it installable) |
+| Bonus | Wicket alerts (Web Push): a logged-in fan can turn on alerts for the match; when a wicket falls the phone shows a notification with the score and the wicket line, even with the app closed, at most one every 10 minutes per device | ✅ Done (checked in a headless browser on a production build: subscribed through the browser's real push service, a wicket fell, the server sent the alert and the notification appeared; turning off stopped them). On iPhone, Apple only allows it after adding the app to the Home Screen, and the card says so |
 | M7 | Responsive, accessible UI with loading, empty and error states | 🟡 In progress (done for the live match screen: loading/error/empty states, keyboard tabs, screen-reader announcements for key moments, reduced motion) |
 | G1 | WebSocket hub across 2 instances with Redis pub/sub | ⏳ Planned |
 | G2 | AI innings summary | ⏳ Planned |
@@ -63,11 +64,11 @@ continues from the balls stored in MongoDB.
 │   └── src/
 │       ├── components/    shared UI; match/ holds the live match screen parts
 │       ├── context/       signed-in user
-│       ├── hooks/         useAuth, useLiveMatch (WebSocket + reconnect), usePredictions, useChat, useAsk
+│       ├── hooks/         useAuth, useLiveMatch (WebSocket + reconnect), usePredictions, useChat, useAsk, useWicketAlerts
 │       ├── layouts/       header, navigation, footer
 │       ├── pages/         one file per route
 │       ├── services/      API and WebSocket URLs
-│       ├── serviceWorker.js  offline support; vite.config.js turns it into /sw.js with each build's files
+│       ├── serviceWorker.js  offline support and wicket alert notifications; vite.config.js turns it into /sw.js with each build's files
 │       └── utils/         cricket formatting, team colours, which over to predict
 ├── server/            Express API, WebSocket hub, ball simulator
 │   ├── src/
@@ -145,6 +146,9 @@ See [`server/.env.example`](server/.env.example).
 | `AI_COMMENTARY_PER_MINUTE` | no | Most AI calls for commentary per minute, default `4` (`0` turns commentary off) |
 | `AI_COMMENTARY_PER_DAY` | no | Most AI calls for commentary per UTC day, default `250` |
 | `AI_ASK_PER_MINUTE` | no | Most AI calls for Ask answers per minute, across all fans, default `5` |
+| `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` | for wicket alerts | Web Push key pair, made once with `npx web-push generate-vapid-keys`. Without both, alerts are off and the app does not offer them. The private key is a secret |
+| `VAPID_SUBJECT` | no | Sender identity for the push services (URL or `mailto:`), default the live site's URL |
+| `WICKET_ALERT_MIN_GAP_MS` | no | Fewest milliseconds between two alerts to the same device, default `600000` (10 minutes) |
 
 ## Test logins
 
@@ -337,7 +341,7 @@ All responses are JSON. Errors always have the shape `{ "error": "message", "det
 | Method | Path | Auth | Description |
 | --- | --- | --- | --- |
 | GET | `/api/health` | — | Returns `{ "status": "ok" }` |
-| GET | `/api/status` | — | `{ status, problems, database, uptimeSeconds, matches: [{ id, running, lastSeq, secondsSinceLastBall, fansConnected }], ai: { configured, available, lastFailure: { reason, at } | null, commentary, ask } }`. `503` with `status: "degraded"` if the database is disconnected or the match has stopped bowling (used by the uptime monitor) |
+| GET | `/api/status` | — | `{ status, problems, database, uptimeSeconds, matches: [{ id, running, lastSeq, secondsSinceLastBall, fansConnected }], ai: { configured, available, lastFailure: { reason, at } | null, commentary, ask }, alerts: { enabled, wickets, sent, skippedRecentlyAlerted, expired, failed } }`. `503` with `status: "degraded"` if the database is disconnected or the match has stopped bowling (used by the uptime monitor) |
 | POST | `/api/auth/signup` | — | `{ name, email, password }` → `201 { token, user }`. Always creates a `fan` |
 | POST | `/api/auth/login` | — | `{ email, password }` → `200 { token, user }` |
 | GET | `/api/auth/me` | Bearer | `{ user }` for the token's owner (used to restore a session) |
@@ -351,6 +355,9 @@ All responses are JSON. Errors always have the shape `{ "error": "message", "det
 | POST | `/api/matches/:id/chat` | Bearer | `{ text }` (1–280 characters) → `201 { status: "visible", message }` once moderation approves it (and it is sent to every fan), or `202 { status: "held", message }` if the AI could not check it yet (published later only if approved). `422` if moderation rejects it, `429` (with `Retry-After`) after 5 messages in 10 s |
 | GET | `/api/matches/:id/chat?limit=<n>` | — | `{ messages: [{ id, matchId, userId, name, text, createdAt }] }`: the latest published messages, oldest first. `limit` 1–100, default 50 |
 | POST | `/api/matches/:id/ask` | optional Bearer | `{ question }` (1–200 characters) → `{ answer, answerable, facts: [{ label, value }], asOf: { game, seq, innings, score } }`. `answer` is built only from facts the server calculated; `answerable: false` when the data cannot answer. `429` over the limits, `503` if the AI is unavailable |
+| GET | `/api/matches/:id/alerts` | — | `{ enabled, publicKey, minGapMinutes }`: whether wicket alerts are on, and the public key the browser subscribes with (`null` when off) |
+| POST | `/api/matches/:id/alerts` | Bearer | `{ subscription: { endpoint, keys: { p256dh, auth } } }` (the browser's `PushSubscription`) → `201 { subscribed: true }`. Sending the same subscription again renews it. `400` unless the endpoint is a known browser push service, `409` past 5 devices per fan, `503` when alerts are off |
+| DELETE | `/api/matches/:id/alerts` | Bearer | `{ endpoint }` → `204`. Removes only your own subscription |
 
 `user` is always `{ id, name, email, role }`; the password hash is never returned.
 Authenticated requests send `Authorization: Bearer <token>`.
@@ -430,3 +437,4 @@ every change, and nothing was committed until it passed the checks listed below.
 | 25 Dec | Live check and AI failure log | Drafted a script that watches the live match over the WebSocket, asks questions and posts chat messages on the live link, and the failure log line | The provider's own error text goes only to the server log (trimmed, key removed), because Render's logs are private; `/api/status` shows just the reason and the time, because a provider's error text can name the account's project | On the live link, with one fan watching for about 100 s: 42 AI lines, none rejected; one batch call failed and its 6 balls got template lines, but the server had not logged why, which is what this fixes. 5 questions answered from the facts and "who will win" refused; a clean chat message published and a spam message blocked with 422. 222 tests; removed the key removal on purpose to confirm its test fails |
 | 25 Dec | Scaling: measuring before claiming | Drafted the load probes (memory per fan, time to reach every fan, page-load throughput), the scoreboard cache, the background-tab pause and the scaling section | Only claim what was measured: 10,000 fans on one laptop was not a valid test, so it is not claimed. The first bottleneck found was page loads reading the whole game, fixed by building the scoreboard once per new ball, keyed by the ball's id rather than its seq so a refilled database can never get an old one. Background tabs pause because Render's free plan includes only 5 GB of outbound traffic a month (checked on Render's and MongoDB's own limits pages) | Page loads 37 → 416 a second with byte-for-byte the same response; 5 new tests, and broke 3 cache guarantees on purpose to confirm tests fail; 3,300 page loads while balls arrived, none inconsistent; live free server with 1,000 test fans: all connected and the match kept bowling; 15 browser checks for the pause (paused after a minute, caught up with no gaps on return, no change for a short tab switch) |
 | 25 Dec | Offline scorecard (PWA) | Drafted the service worker, the build step that gives it each build's file list, the saved-copy notice and the icons | Live data always comes from the network first; the saved copy is only a fallback and is always labelled with the time it was saved, so old data is never passed off as live. Only the public match data is saved, never anything sent with a login token. A hand-written worker instead of a plugin, since it is about 100 lines | 18 browser checks on a production build with the API on another address and both servers really stopped: opens offline with the saved scorecard and the notice, Offline badge, scorecard tab, then catches up with no gaps when the servers return; the browser reports the app installable. Two checks failed at first because the test script read the wrong element; fixed the script and re-ran |
+| 25 Dec | Wicket alerts (Web Push) | Drafted the alert service, the subscription model and routes, the push handler in the service worker, the alerts card and the tests | Alerts only for fans who turn them on, and at most one every 10 minutes per device, so a collapse of three wickets in an over is one notification, not three. The device is marked as alerted before sending, so two quick wickets can never both get through. The server only accepts endpoints at the browsers' own push services, so it cannot be used to send requests to any other address. Subscriptions the push service reports gone are deleted, and unused ones expire after 30 days | 17 server tests, including the 10-minute gap, the push-service allowlist, a gone subscription being deleted and a failed send never stopping the match; five deliberate bugs put into the service were each caught. A browser check on a production build subscribed through the browser's real push service and got the notification for the next wicket. The first run failed only because the local demo password differs from the public one; the script now signs up its own fan |

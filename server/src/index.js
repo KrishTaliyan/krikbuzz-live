@@ -65,6 +65,10 @@ async function start() {
   commentator.start();
   app.locals.commentator = commentator;
 
+  // Wicket alerts, sent in the background after each wicket is stored.
+  app.locals.alerts.start();
+  console.log(app.locals.alerts.enabled ? '[alerts] wicket alerts on' : '[alerts] VAPID_PUBLIC_KEY or VAPID_PRIVATE_KEY not set: wicket alerts are off');
+
   server.listen(config.port, () => {
     console.log(`[http] Krikbuzz Live API listening on port ${config.port}`);
     for (const simulator of simulators.values()) {
@@ -101,6 +105,7 @@ async function start() {
     await Promise.all([...simulators.values()].map((simulator) => simulator.stop()));
     await predictionScorer.stop();
     await commentator.stop();
+    await app.locals.alerts.stop();
     hub.close();
     server.close();
     await disconnectDatabase();

@@ -84,3 +84,27 @@ export const simulateSchema = z.object({
     .max(12, 'count can be at most 12')
     .default(1),
 });
+
+// POST /api/matches/:id/alerts { subscription } with the browser's PushSubscription.toJSON().
+// The keys are base64url strings of fixed sizes (a 65-byte public key, a 16-byte secret).
+const base64url = (name, min, max) =>
+  z
+    .string({ error: `${name} is required` })
+    .regex(/^[A-Za-z0-9_-]+={0,2}$/, `${name} must be base64url`)
+    .min(min, `${name} is too short`)
+    .max(max, `${name} is too long`);
+
+export const alertSubscribeSchema = z.object({
+  subscription: z.object(
+    {
+      endpoint: z.url({ protocol: /^https$/, error: 'endpoint must be an https URL' }).max(1000, 'endpoint is too long'),
+      keys: z.object({ p256dh: base64url('keys.p256dh', 80, 100), auth: base64url('keys.auth', 16, 30) }, { error: 'keys are required' }),
+    },
+    { error: 'subscription is required' },
+  ),
+});
+
+// DELETE /api/matches/:id/alerts { endpoint }
+export const alertUnsubscribeSchema = z.object({
+  endpoint: z.url({ protocol: /^https$/, error: 'endpoint must be an https URL' }).max(1000, 'endpoint is too long'),
+});

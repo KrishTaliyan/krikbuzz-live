@@ -61,6 +61,15 @@ export const config = {
     commentaryPerDay: Number(process.env.AI_COMMENTARY_PER_DAY ?? 250),
     askPerMinute: Number(process.env.AI_ASK_PER_MINUTE ?? 5),
   },
+  // Wicket alerts (Web Push). Without both VAPID keys the alerts are switched off and the app does
+  // not offer them. The subject identifies the sender to push services (a URL or mailto:).
+  push: {
+    publicKey: process.env.VAPID_PUBLIC_KEY ?? '',
+    privateKey: process.env.VAPID_PRIVATE_KEY ?? '',
+    subject: process.env.VAPID_SUBJECT ?? 'https://krikbuzz-live-sand.vercel.app',
+    // The demo match loses a wicket about every minute, so each device gets at most one alert per gap.
+    minGapMs: Number(process.env.WICKET_ALERT_MIN_GAP_MS ?? 10 * 60_000),
+  },
 };
 
 // Called once at startup. Failing fast with a clear message is better than

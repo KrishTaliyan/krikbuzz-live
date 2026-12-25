@@ -31,7 +31,7 @@ export function describeAi({ llm, commentator, ask }) {
   };
 }
 
-export function getServiceStatus({ simulators, hub, databaseConnected, ai = null, now = Date.now() }) {
+export function getServiceStatus({ simulators, hub, databaseConnected, ai = null, alerts = null, now = Date.now() }) {
   const problems = [];
   if (!databaseConnected) problems.push('database disconnected');
 
@@ -56,6 +56,7 @@ export function getServiceStatus({ simulators, hub, databaseConnected, ai = null
       uptimeSeconds: Math.round(process.uptime()),
       matches,
       ai,
+      alerts,
     },
   };
 }
