@@ -263,6 +263,16 @@ drained). Breaking the dedupe, the buffering or the register-first order each ma
    a viewer for the AI commentary budget. Coming back reconnects at once with the last seq: the replay
    fills the gap, and chat, the leaderboard and predictions reload as after any reconnect. A short
    switch to another tab (under a minute) changes nothing.
+7. **Open offline.** A service worker (`client/src/serviceWorker.js`, written to `/sw.js` at build
+   time with the list of that build's files) keeps the app's files on the device and saves the last
+   copy of the public match data (`GET /api/matches` and `/api/matches/:id`; nothing sent with a
+   login token). Live data always comes from the network first; the saved copy is used only when
+   the server cannot be reached, and it is marked with the time it was saved, so the screen says
+   "No connection. Showing the scorecard saved on this device at 21:42" instead of passing old data
+   off as live. A saved copy never replaces a newer scoreboard already on screen. When the
+   connection comes back, the socket replays every ball since the saved one and the full scorecard
+   is fetched again. Each deploy installs a new service worker, which downloads the new files and
+   deletes the old ones; the app is also installable (manifest and icons).
 
 ### Protecting the server
 

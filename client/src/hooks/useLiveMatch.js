@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useReducer, useRef } from 'react';
-import { apiRequest, matchSocketUrl } from '../services/api.js';
+import { apiRequest, matchSocketUrl, savedAt } from '../services/api.js';
 import { endsInnings } from '../utils/cricket.js';
 
 const MAX_BALLS_KEPT = 150; // enough for the feed and this over; older balls are dropped from memory
@@ -26,6 +26,9 @@ const initialState = {
   // Commentary that arrived after its ball: ball seq → { text, source } ('ai' or 'template').
   // A line can even arrive before its ball during a replay, so it is kept by seq, not in the ball.
   commentary: {},
+  // When the match was loaded from this device's saved copy (no connection): the time it was saved.
+  // Cleared once the live connection has caught up.
+  savedAt: null,
 };
 
 function reducer(state, action) {
@@ -38,6 +41,7 @@ function reducer(state, action) {
         match: action.match,
         scoreboard: action.scoreboard,
         balls: action.balls,
+        savedAt: action.savedAt,
       };
     case 'LOADING':
       return { ...state, phase: 'loading', error: null };
@@ -54,6 +58,7 @@ function reducer(state, action) {
       return {
         ...state,
         connection: 'live',
+        savedAt: null,
         liveSince: action.lastSeq,
         catchUp: action.isReconnect && action.replayed > 0 ? { count: action.replayed, id: Date.now() } : state.catchUp,
       };
@@ -85,6 +90,7 @@ export function useLiveMatch(matchId) {
   const [state, dispatch] = useReducer(reducer, initialState);
   const lastSeqRef = useRef(0);
   const lastBallRef = useRef(null); // { game, innings } of the newest ball, to spot a new innings/game
+  const loadedFromSavedCopy = useRef(false);
   const [loadAttempt, bumpLoadAttempt] = useReducer((count) => count + 1, 0);
 
   const retryLoad = useCallback(() => {
@@ -95,6 +101,7 @@ export function useLiveMatch(matchId) {
   const refreshScoreboard = useCallback(async () => {
     try {
       const data = await apiRequest(`/api/matches/${matchId}`);
+      if (savedAt(data)) return; // an older saved copy must never replace what the screen already has
       dispatch({ type: 'SCOREBOARD', scoreboard: data.scoreboard });
     } catch {
       // The live view keeps working from the ball snapshots; the scorecard refreshes next time.
@@ -109,7 +116,8 @@ export function useLiveMatch(matchId) {
         const newest = data.recentBalls.at(-1);
         lastSeqRef.current = newest?.seq ?? 0;
         lastBallRef.current = newest ? { game: newest.game, innings: newest.innings } : null;
-        dispatch({ type: 'LOADED', match: data.match, scoreboard: data.scoreboard, balls: data.recentBalls });
+        loadedFromSavedCopy.current = savedAt(data) !== null;
+        dispatch({ type: 'LOADED', match: data.match, scoreboard: data.scoreboard, balls: data.recentBalls, savedAt: savedAt(data) });
       })
       .catch((error) => {
         if (error.name !== 'AbortError') dispatch({ type: 'LOAD_FAILED', error });
@@ -153,7 +161,14 @@ export function useLiveMatch(matchId) {
           if (changed || endsInnings(message, oversPerInnings)) refreshScoreboard();
         } else if (message.type === 'replay_complete') {
           attempt = 0;
-          dispatch({ type: 'REPLAY_COMPLETE', replayed: message.replayed, lastSeq: message.lastSeq, isReconnect: hasBeenLive });
+          // Opened from the saved copy: the replay brought the balls up to date; fetch the full scorecard
+          // too, and tell the fan how much it caught up on, as after any reconnect.
+          const fromSavedCopy = loadedFromSavedCopy.current;
+          if (fromSavedCopy) {
+            loadedFromSavedCopy.current = false;
+            refreshScoreboard();
+          }
+          dispatch({ type: 'REPLAY_COMPLETE', replayed: message.replayed, lastSeq: message.lastSeq, isReconnect: hasBeenLive || fromSavedCopy });
           hasBeenLive = true;
         } else if (message.type === 'presence') {
           dispatch({ type: 'PRESENCE', watching: message.watching });

@@ -10,6 +10,7 @@ import ChatPanel from '../components/match/ChatPanel.jsx';
 import CreasePanel from '../components/match/CreasePanel.jsx';
 import LeaderboardPanel from '../components/match/LeaderboardPanel.jsx';
 import PredictionCard from '../components/match/PredictionCard.jsx';
+import SavedCopyNotice from '../components/match/SavedCopyNotice.jsx';
 import ScorecardPanel from '../components/match/ScorecardPanel.jsx';
 import ScorePanel from '../components/match/ScorePanel.jsx';
 import ThisOver from '../components/match/ThisOver.jsx';
@@ -70,6 +71,7 @@ export default function LiveMatchPage() {
   return (
     <div className="mx-auto max-w-3xl space-y-4">
       <title>{`${live.match.title} · Krikbuzz Live`}</title>
+      {live.savedAt && <SavedCopyNotice savedAt={live.savedAt} />}
       <ScorePanel
         match={live.match}
         latestBall={latestBall}
