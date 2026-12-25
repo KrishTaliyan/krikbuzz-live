@@ -256,6 +256,13 @@ drained). Breaking the dedupe, the buffering or the register-first order each ma
    `lastSeq`, and after the replay the screen shows "Back online · caught up on N missed balls".
 5. **Celebrate only live moments.** FOUR/SIX/WICKET animations and screen-reader announcements fire
    only for balls with `seq` after the replay's `lastSeq`, never for balls caught up after a reconnect.
+6. **Pause in the background.** A tab that has been in the background for a minute closes its
+   connection (the badge says "Paused"), and so does a tab opened in the background. A connected tab
+   costs the server about 1.5 MB of outbound traffic an hour (a ~740-byte ball message every 2.5 s
+   plus its commentary line), which counts against Render's 5 GB monthly allowance, and it counts as
+   a viewer for the AI commentary budget. Coming back reconnects at once with the last seq: the replay
+   fills the gap, and chat, the leaderboard and predictions reload as after any reconnect. A short
+   switch to another tab (under a minute) changes nothing.
 
 ### Protecting the server
 
@@ -563,6 +570,8 @@ submission. What could stop it, and what handles each case:
 | A stalled match on a server that still answers | `/api/status` returns 503 when the last ball is over 15 s old, so the uptime monitor emails an alert |
 | Storage filling up | Only the current and previous games are kept (~520 balls). Predictions are deleted after 7 days and chat after 3 days by TTL indexes |
 | Memory slowly leaking | Soak test: 150 games (about a day of balls) with 27,000+ fan sessions; heap stayed flat (22.6 → 22.8 MB) and no connection was left behind |
+| Render's free plan includes 5 GB of outbound traffic a month, WebSocket messages included; with no card on file, going over suspends the free services until the next month | A connected tab uses about 1.5 MB an hour, so 5 GB is about 3,400 hours of watching a month. A tab left in the background closes its connection after a minute (section 7), so forgotten tabs cost nothing. Usage is on Render's Billing page (Monthly Included Usage) |
+| Atlas free-cluster limits: 100 operations a second, 500 connections, 10 GB out per rolling 7 days (throttled beyond) | The scoreboard is built once per new ball (section 11), so a page load costs one small query (about 10 KB) instead of reading the whole game (about 200 KB); a replay reads only the missed balls |
 | A broken commit reaching the live link | GitHub Actions runs the tests and the client build on every push; Render deploys only after they pass (`autoDeployTrigger: checksPass`) |
 
 `/api/health` stays exactly `{ "status": "ok" }` because the challenge's tests depend on that shape;

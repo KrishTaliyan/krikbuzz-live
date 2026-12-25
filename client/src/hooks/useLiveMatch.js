@@ -6,6 +6,10 @@ const MAX_BALLS_KEPT = 150; // enough for the feed and this over; older balls ar
 const MAX_CHAT_KEPT = 100;
 const MAX_COMMENTARY_KEPT = 60;
 const MAX_RECONNECT_DELAY_MS = 10_000;
+// A tab nobody has looked at for a minute closes its live connection: the feed it receives counts
+// against the server's monthly outbound bandwidth, and every connection counts as a viewer for the
+// AI commentary budget. Coming back reconnects with the last seq, so the replay fills the gap.
+const BACKGROUND_PAUSE_MS = 60_000;
 
 const initialState = {
   phase: 'loading', // 'loading' | 'ready' | 'error'
@@ -13,7 +17,7 @@ const initialState = {
   match: null,
   scoreboard: null, // full scorecard from the API (refreshed when an innings ends)
   balls: [], // oldest → newest
-  connection: 'connecting', // 'connecting' | 'live' | 'reconnecting' | 'offline'
+  connection: 'connecting', // 'connecting' | 'live' | 'reconnecting' | 'offline' | 'paused' (tab in the background)
   watching: null,
   catchUp: null, // { count, id } shown after a reconnect replay
   liveSince: null, // seq of the last replayed ball; balls after it arrived live (used for animations)
@@ -125,14 +129,18 @@ export function useLiveMatch(matchId) {
     let attempt = 0;
     let stopped = false;
     let hasBeenLive = false;
+    let paused = false; // closed on purpose because the tab is in the background
+    let backgroundTimer = null;
 
     function connect() {
       if (stopped) return;
       clearTimeout(retryTimer);
+      paused = false;
       dispatch({ type: 'CONNECTION', status: hasBeenLive ? 'reconnecting' : 'connecting' });
-      socket = new WebSocket(matchSocketUrl(matchId, lastSeqRef.current));
+      const current = new WebSocket(matchSocketUrl(matchId, lastSeqRef.current));
+      socket = current;
 
-      socket.onmessage = (event) => {
+      current.onmessage = (event) => {
         const message = JSON.parse(event.data);
         if (message.type === 'ball') {
           if (message.seq <= lastSeqRef.current) return; // never apply a ball twice
@@ -158,8 +166,9 @@ export function useLiveMatch(matchId) {
         }
       };
 
-      socket.onclose = () => {
-        if (stopped) return;
+      current.onclose = () => {
+        // Ignore a socket that was replaced, or closed because the tab went to the background.
+        if (stopped || paused || socket !== current) return;
         if (!navigator.onLine) {
           dispatch({ type: 'CONNECTION', status: 'offline' }); // the 'online' event reconnects
           return;
@@ -175,25 +184,44 @@ export function useLiveMatch(matchId) {
 
     const isClosed = () => !socket || socket.readyState === WebSocket.CLOSED;
     const handleOnline = () => {
-      if (isClosed()) connect();
+      if (isClosed() && !paused) connect();
     };
     const handleOffline = () => {
       dispatch({ type: 'CONNECTION', status: 'offline' });
       socket?.close();
     };
-    // Phones suspend background tabs; reconnect the moment the fan looks at the app again.
+    function pause() {
+      if (stopped || document.visibilityState !== 'hidden') return;
+      paused = true;
+      clearTimeout(retryTimer);
+      dispatch({ type: 'CONNECTION', status: 'paused' });
+      socket?.close();
+    }
+    const startBackgroundTimer = () => {
+      clearTimeout(backgroundTimer);
+      backgroundTimer = setTimeout(pause, BACKGROUND_PAUSE_MS);
+    };
+    // Back in front: reconnect at once if the connection was paused, or if the phone suspended the
+    // tab and the socket died meanwhile.
     const handleVisibility = () => {
-      if (document.visibilityState === 'visible' && isClosed()) connect();
+      if (document.visibilityState === 'hidden') {
+        startBackgroundTimer();
+        return;
+      }
+      clearTimeout(backgroundTimer);
+      if (paused || isClosed()) connect();
     };
 
     window.addEventListener('online', handleOnline);
     window.addEventListener('offline', handleOffline);
     document.addEventListener('visibilitychange', handleVisibility);
     connect();
+    if (document.visibilityState === 'hidden') startBackgroundTimer(); // opened in a background tab
 
     return () => {
       stopped = true;
       clearTimeout(retryTimer);
+      clearTimeout(backgroundTimer);
       socket?.close();
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('offline', handleOffline);

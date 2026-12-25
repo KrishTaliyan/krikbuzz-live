@@ -1,10 +1,12 @@
-import { Eye, RefreshCw, WifiOff } from 'lucide-react';
+import { Eye, Pause, RefreshCw, WifiOff } from 'lucide-react';
 
 const STATES = {
   connecting: { label: 'Connecting', className: 'bg-ink-800 text-ink-300', icon: RefreshCw, spin: true },
   live: { label: 'Live', className: 'bg-red-500/15 text-red-400', icon: null },
   reconnecting: { label: 'Reconnecting', className: 'bg-amber-500/15 text-amber-300', icon: RefreshCw, spin: true },
   offline: { label: 'Offline', className: 'bg-ink-800 text-ink-300', icon: WifiOff },
+  // The tab was in the background for a minute; it reconnects as soon as it is in front again.
+  paused: { label: 'Paused', className: 'bg-ink-800 text-ink-300', icon: Pause },
 };
 
 // Shows the WebSocket state and how many fans are watching.
