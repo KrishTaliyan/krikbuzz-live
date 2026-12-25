@@ -508,7 +508,92 @@ questions. The fixes are a paid tier, or answering the most common questions str
 without an AI call. The limits and the cache live in memory: with several instances (G1) they move
 to Redis.
 
-## 11. Scaling strategy _(planned)_
+## 11. Scaling strategy
+
+Today everything runs in one Node process on Render's free plan (0.1 CPU, 512 MB RAM) with Atlas's
+free cluster. That is enough for the demo and for the challenge's 50-fan test. This section says what
+was measured, what gives out first as the audience grows, and how each part would scale to 100,000
+fans.
+
+### Measured
+
+| Test | Result |
+| --- | --- |
+| Size of one ball message | about 740 bytes (the full ball with its score snapshot) |
+| Laptop, local MongoDB: memory per connected fan | about 30–45 KB in the server process (runs with 1,000, 5,000 and 10,000 fans) |
+| Laptop: 1,000 fans | every fan had each ball within 48–137 ms of it being stored |
+| Laptop: 5,000 fans | all connected in 18 s; every fan had each ball within 116–196 ms. An earlier run, started straight after another test, left 966 fans unconnected after 2 minutes; the repeat with error counting connected all 5,000 |
+| Laptop: 10,000 fans | not a valid result: the laptop ran the server and 10,000 test sockets at once and dropped connections on both sides |
+| Live free server: 300 fans | all connected; each ball reached the last fan 57–352 ms after the first |
+| Live free server: 1,000 fans | all connected in 16 s and the match kept bowling; each ball reached the last fan 0.5 s after the first once connections settled, up to 2.8 s just after the burst of new connections |
+| Page loads (`GET /api/matches/demo`, ~200 balls bowled, 100 at a time) | before: 37 a second, 2.6 s each, because every request read the whole game from MongoDB. After building the scoreboard once per new ball (below): 416 a second, 0.22 s, with byte-for-byte the same response |
+
+### What gives out first, as the audience grows
+
+1. **Chat moderation, at a handful of chatters.** Every message that passes the word list needs an AI
+   call, and the free tier allows about 15 a minute, shared with Ask and commentary. Beyond that,
+   messages are held and published late, or expire; nothing unmoderated is ever shown.
+2. **The single free instance, at a few thousand fans.** At 1,000 fans the last fan already gets each
+   ball about half a second after the first (2.8 s right after a burst of connections), with 2.5 s
+   between balls; 512 MB at 30–45 KB per fan is about 10,000 fans. This is the answer to "what breaks first at
+   100,000": the one process doing every fan's WebSocket sends, long before 100,000.
+3. **Atlas's free cluster, at about 100 requests a second.** It allows 100 operations a second and 500
+   connections. A page load is one small query and a reconnect one replay query, so a reconnect
+   storm after a deploy is the risk; the client's random 0.5–10 s back-off spreads it out.
+4. **Render's monthly bandwidth, by total watching time.** 5 GB a month at about 1.5 MB per fan-hour
+   is about 3,300 fan-hours; 100,000 fans would use it in about two minutes, after which Render
+   suspends the free service until the next month.
+
+### Already in place
+
+- **Seq and store-before-emit**: any instance can replay any fan from MongoDB, so fans do not need to
+  return to the same server.
+- **Bounded per-fan cost**: slow consumers are disconnected instead of buffered for (section 7), and
+  reconnects are spread out with random back-off.
+- **Page loads**: the scoreboard is built once per new ball and shared by every request until the
+  next one; only the last 12 balls are read per request, so late commentary still shows.
+- **Costs that do not grow with fans**: AI commentary is one call per batch of balls whoever is
+  watching; Ask answers each question once per ball for everyone (section 10).
+- **Background tabs pause** after a minute, so idle tabs use no bandwidth and no AI budget.
+
+### To 100,000 fans
+
+```mermaid
+flowchart LR
+    F[100,000 fans] --> LB[Load balancer]
+    LB --> I1[API + WebSocket<br/>instance 1]
+    LB --> I2[instance 2]
+    LB --> IN[instance N]
+    SIM[Simulator<br/>one writer, holds a lease] -- 1. store ball --> DB[(MongoDB<br/>replica set)]
+    SIM -- 2. publish ball --> R[(Redis<br/>pub/sub + recent balls)]
+    R --> I1
+    R --> I2
+    R --> IN
+```
+
+- **WebSocket instances**: 1 CPU / 2 GB instances at an estimated 20,000 fans each (memory: 30–45 KB
+  per fan; the laptop sent a ball to 5,000 fans in under 0.2 s), so five or six behind a load balancer. Each subscribes to a Redis
+  channel per match and sends every ball to its own fans; each message is encoded once per instance,
+  not once per fan (G1).
+- **One writer for seq**: only the instance holding a lease (a Redis key or MongoDB document that
+  expires) runs the simulator. If it dies, another takes the lease and resumes from MongoDB exactly
+  as a restart does today.
+- **Replay from memory**: the last ~500 balls are kept in Redis, so a reconnect storm after a deploy
+  reads memory instead of MongoDB.
+- **Page loads at the edge**: the match JSON can be cached by a CDN for a second. That is safe for the
+  same reason the HTTP + WebSocket start-up is: the client asks the socket for every ball after the
+  newest one it has.
+- **Predictions**: 100,000 fans can predict in the same few seconds before an over. Picks go to Redis
+  first (one key per fan per over keeps one pick each) and are written to MongoDB in batches; scoring
+  keeps running totals in a sorted set, so the leaderboard is a lookup (section 8).
+- **Chat**: one room of 100,000 is unreadable and cannot be moderated one AI call at a time. Fans are
+  split into rooms of a few thousand, with slow mode, and a dedicated moderation model checks
+  messages first, the general model only the unclear ones.
+- **Bandwidth**: 100,000 fans × 740 bytes every 2.5 s is about 30 MB/s. Sending only what changed
+  (runs, extras, wicket, seq: about 150 bytes) instead of the full snapshot, plus compression, cuts
+  that by four to five times. A paid plan is needed either way.
+- **Database**: a dedicated replica set. Writes stay small (one ball every 2.5 s, batched predictions,
+  chat); reads come off the caches above.
 
 ## 12. Security considerations
 
@@ -570,7 +655,7 @@ submission. What could stop it, and what handles each case:
 | A stalled match on a server that still answers | `/api/status` returns 503 when the last ball is over 15 s old, so the uptime monitor emails an alert |
 | Storage filling up | Only the current and previous games are kept (~520 balls). Predictions are deleted after 7 days and chat after 3 days by TTL indexes |
 | Memory slowly leaking | Soak test: 150 games (about a day of balls) with 27,000+ fan sessions; heap stayed flat (22.6 → 22.8 MB) and no connection was left behind |
-| Render's free plan includes 5 GB of outbound traffic a month, WebSocket messages included; with no card on file, going over suspends the free services until the next month | A connected tab uses about 1.5 MB an hour, so 5 GB is about 3,400 hours of watching a month. A tab left in the background closes its connection after a minute (section 7), so forgotten tabs cost nothing. Usage is on Render's Billing page (Monthly Included Usage) |
+| Render's free plan includes 5 GB of outbound traffic a month, WebSocket messages included; with no card on file, going over suspends the free services until the next month | A connected tab uses about 1.5 MB an hour, so 5 GB is about 3,300 hours of watching a month. A tab left in the background closes its connection after a minute (section 7), so forgotten tabs cost nothing. Usage is on Render's Billing page (Monthly Included Usage) |
 | Atlas free-cluster limits: 100 operations a second, 500 connections, 10 GB out per rolling 7 days (throttled beyond) | The scoreboard is built once per new ball (section 11), so a page load costs one small query (about 10 KB) instead of reading the whole game (about 200 KB); a replay reads only the missed balls |
 | A broken commit reaching the live link | GitHub Actions runs the tests and the client build on every push; Render deploys only after they pass (`autoDeployTrigger: checksPass`) |
 
