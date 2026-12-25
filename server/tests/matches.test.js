@@ -1,6 +1,6 @@
 import { EventEmitter } from 'node:events';
 import request from 'supertest';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp } from '../src/app.js';
 import { ensureDemoUsers } from '../src/services/demoUsers.service.js';
 import { Ball } from '../src/models/Ball.js';
@@ -67,6 +67,64 @@ describe('GET /api/matches/:id', () => {
   it('returns 404 for an unknown match', async () => {
     const response = await request(app).get('/api/matches/not-a-match');
     expect(response.status).toBe(404);
+  });
+
+  it('reads the whole game once per ball, however many fans load the page at the same time', async () => {
+    await bowl(14);
+    const find = vi.spyOn(Ball, 'find');
+    const responses = await Promise.all(Array.from({ length: 20 }, () => request(app).get('/api/matches/demo')));
+    const wholeGameReads = find.mock.calls.filter(([filter]) => filter.game !== undefined).length;
+    find.mockRestore();
+
+    expect(responses.every((response) => response.status === 200)).toBe(true);
+    expect(wholeGameReads).toBe(1);
+    expect(new Set(responses.map((response) => JSON.stringify(response.body))).size).toBe(1);
+    expect(responses[0].body.scoreboard).toEqual(JSON.parse(JSON.stringify(simulator.scoreboard)));
+  });
+
+  it('shows a new ball straight away', async () => {
+    await bowl(5);
+    await request(app).get('/api/matches/demo');
+    await bowl(1);
+    const response = await request(app).get('/api/matches/demo');
+    expect(response.body.scoreboard).toEqual(JSON.parse(JSON.stringify(simulator.scoreboard)));
+    expect(response.body.scoreboard.lastSeq).toBe(6);
+    expect(response.body.recentBalls.at(-1).seq).toBe(6);
+  });
+
+  it('shows a commentary line saved after the scoreboard was built', async () => {
+    await bowl(3);
+    await request(app).get('/api/matches/demo');
+    await Ball.updateOne({ seq: 3 }, { $set: { commentary: 'A late line', commentarySource: 'template' } });
+    const response = await request(app).get('/api/matches/demo');
+    expect(response.body.recentBalls.at(-1)).toMatchObject({ seq: 3, commentary: 'A late line', commentarySource: 'template' });
+  });
+
+  it('never serves an old scoreboard after the database is emptied and refilled with the same seqs', async () => {
+    await bowl(6);
+    const before = await request(app).get('/api/matches/demo');
+    await clearTestDatabase();
+    const other = new MatchSimulator({ match: DEMO_MATCH, random: createSeededRandom(7), events: new EventEmitter() });
+    await other.init();
+    for (let i = 0; i < 6; i += 1) await other.simulateNextBall();
+
+    const after = await request(app).get('/api/matches/demo');
+    expect(after.body.scoreboard).toEqual(JSON.parse(JSON.stringify(other.scoreboard)));
+    expect(after.body.scoreboard).not.toEqual(before.body.scoreboard);
+  });
+
+  it('does not keep a failed read: the next page load tries again', async () => {
+    await bowl(4);
+    const realFind = Ball.find.bind(Ball);
+    const find = vi.spyOn(Ball, 'find').mockImplementation((filter, ...rest) =>
+      filter.game !== undefined ? { sort: () => ({ lean: () => Promise.reject(new Error('database unreachable')) }) } : realFind(filter, ...rest),
+    );
+    expect((await request(app).get('/api/matches/demo')).status).toBe(500);
+    find.mockRestore();
+
+    const response = await request(app).get('/api/matches/demo');
+    expect(response.status).toBe(200);
+    expect(response.body.scoreboard).toEqual(JSON.parse(JSON.stringify(simulator.scoreboard)));
   });
 });
 

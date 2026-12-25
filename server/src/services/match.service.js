@@ -55,15 +55,45 @@ export async function loadCurrentGame(matchId) {
   return { game: lastBall.game, balls };
 }
 
-// The match plus a scoreboard calculated from the stored balls (never from cached totals).
+// Every page load needs the same scoreboard until the next ball, and building it means reading the
+// whole current game (up to ~260 balls) from MongoDB. So it is built once per newest ball and shared:
+// requests that arrive while it is being built wait for that same build. It is still calculated
+// only from the stored balls, never from running totals. The key is the newest ball's _id, not its
+// seq, so a database that was emptied and refilled (seq starting again) never gets an old scoreboard.
+const scoreboards = new Map(); // matchId -> { key, promise }
+
+function scoreboardUpTo(match, newest) {
+  const key = String(newest._id);
+  const cached = scoreboards.get(match.id);
+  if (cached?.key === key) return cached.promise;
+
+  const promise = Ball.find({ matchId: match.id, game: newest.game, seq: { $lte: newest.seq } })
+    .sort({ seq: 1 })
+    .lean()
+    .then((balls) => buildScoreboard(match, newest.game, balls));
+  scoreboards.set(match.id, { key, promise });
+  // A failed read is not kept: the next request tries again.
+  promise.catch(() => {
+    if (scoreboards.get(match.id)?.promise === promise) scoreboards.delete(match.id);
+  });
+  return promise;
+}
+
+// The match, its scoreboard and the last 12 balls of the current game. The 12 balls are read on
+// every request (one small indexed query) so a commentary line saved after the scoreboard was
+// built shows straight away; the scoreboard stops at the same newest ball, so the two always agree.
 export async function getMatchWithScoreboard(matchId) {
   const match = getMatchOrThrow(matchId);
-  const { game, balls } = await loadCurrentGame(match.id);
-  const scoreboard = balls.length > 0 ? buildScoreboard(match, game, balls) : createScoreboard(match, game);
+  const recent = await Ball.find({ matchId: match.id }).sort({ seq: -1 }).limit(12).lean();
+  const newest = recent[0];
+  if (!newest) return { match: toMatchSummary(match), scoreboard: createScoreboard(match, 1), recentBalls: [] };
   return {
     match: toMatchSummary(match),
-    scoreboard,
-    recentBalls: balls.slice(-12).map(toBallDto),
+    scoreboard: await scoreboardUpTo(match, newest),
+    recentBalls: recent
+      .filter((ball) => ball.game === newest.game)
+      .reverse()
+      .map(toBallDto),
   };
 }
 

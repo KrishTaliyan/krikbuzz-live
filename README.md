@@ -340,7 +340,7 @@ All responses are JSON. Errors always have the shape `{ "error": "message", "det
 | POST | `/api/auth/login` | — | `{ email, password }` → `200 { token, user }` |
 | GET | `/api/auth/me` | Bearer | `{ user }` for the token's owner (used to restore a session) |
 | GET | `/api/matches` | — | `{ matches: [{ id, title, format, status, teams, latest: { seq, game, innings, battingTeam, score } }] }` |
-| GET | `/api/matches/:id` | — | `{ match, scoreboard, recentBalls }`. The scoreboard is rebuilt from the stored balls of the current game |
+| GET | `/api/matches/:id` | — | `{ match, scoreboard, recentBalls }`. The scoreboard is rebuilt from the stored balls of the current game, once per new ball, and shared by every page load until the next one |
 | GET | `/api/matches/:id/balls?since=<seq>` | — | `{ balls: [...] }`: every stored ball with `seq > since`, ascending. `since` defaults to `0` |
 | POST | `/api/matches/:id/simulate` | Bearer, **admin** | `{ count?: 1–12 }` (default 1): bowls that many deliveries immediately → `201 { balls }` |
 | POST | `/api/matches/:id/predictions` | Bearer | `{ innings: 1\|2, over: 0–19, bucket: "0-5"\|"6-10"\|"11+" }` → `201 { prediction }`. `over` is 0-based like balls. `409` once any ball of that over has been bowled, or for a second prediction on the same over |
