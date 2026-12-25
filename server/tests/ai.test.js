@@ -603,7 +603,10 @@ describe('commentator', () => {
     await waitFor(() => sent.length === 3);
     expect(llm.complete).not.toHaveBeenCalled();
     expect(sources()).toEqual(['template', 'template', 'template']);
-    expect(sent[0].message.text).toBe(templateLine(balls[0], DEMO_MATCH));
+    // Template lines are saved in parallel, so they can arrive in any order: match each to its ball.
+    for (const ball of balls) {
+      expect(sent.find(({ message }) => message.ballSeq === ball.seq).message.text).toBe(templateLine(ball, DEMO_MATCH));
+    }
     expect(commentator.status().noViewers).toBe(3);
   });
 
