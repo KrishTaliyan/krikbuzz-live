@@ -28,7 +28,10 @@ export default function LiveMatchCard({ matchId = 'demo' }) {
   }
 
   const latest = live.balls.at(-1);
-  const recent = live.balls.slice(-6);
+  // The last six deliveries of this innings (not the end of the previous one as a new innings starts).
+  const recent = latest
+    ? live.balls.filter((ball) => ball.game === latest.game && ball.innings === latest.innings).slice(-6)
+    : [];
   const batting = latest ? teamStyle(latest.battingTeam) : null;
 
   return (
@@ -42,16 +45,21 @@ export default function LiveMatchCard({ matchId = 'demo' }) {
       <h2 className="mt-4 font-display text-2xl font-bold uppercase">{live.match.title}</h2>
 
       {latest ? (
-        <p className="mt-3 flex flex-wrap items-baseline gap-x-3">
-          <span className="flex items-center gap-2 text-sm font-semibold text-ink-300">
+        <div className="mt-3">
+          <p className="flex items-center gap-2 text-sm font-semibold text-ink-300">
             <span aria-hidden="true" className="size-2.5 rounded-full" style={{ backgroundColor: batting.color }} />
             {latest.battingTeam}
-          </span>
-          <span className="font-display text-5xl font-bold tabular-nums">
-            {latest.scoreAfter.runs}/{latest.scoreAfter.wickets}
-          </span>
-          <span className="text-ink-300 tabular-nums">({latest.scoreAfter.overs} ov)</span>
-        </p>
+          </p>
+          <p className="mt-1 flex items-baseline gap-3">
+            <span className="font-display text-5xl font-bold tabular-nums">
+              {latest.scoreAfter.runs}/{latest.scoreAfter.wickets}
+            </span>
+            <span className="text-ink-300 tabular-nums">({latest.scoreAfter.overs} ov)</span>
+            {latest.scoreAfter.target && (
+              <span className="text-sm text-ink-400 tabular-nums">target {latest.scoreAfter.target}</span>
+            )}
+          </p>
+        </div>
       ) : (
         <p className="mt-3 text-ink-300">The first ball is about to be bowled.</p>
       )}

@@ -137,14 +137,14 @@ export default function AskPanel({ matchId }) {
       )}
 
       {entries.length === 0 && (
-        <div className="mt-3 flex flex-wrap gap-2">
+        <div className="-mx-4 mt-3 flex gap-2 overflow-x-auto px-4 [scrollbar-width:none] sm:mx-0 sm:flex-wrap sm:overflow-visible sm:px-0">
           {SUGGESTIONS.map((suggestion) => (
             <button
               key={suggestion}
               type="button"
               disabled={blocked}
               onClick={() => submit(suggestion)}
-              className="rounded-full border border-ink-600 px-3 py-1.5 text-xs font-semibold text-ink-300 transition-colors hover:border-neon-400 hover:text-neon-400 disabled:opacity-60"
+              className="shrink-0 rounded-full border border-ink-600 px-3 py-1.5 text-xs font-semibold whitespace-nowrap text-ink-300 transition-colors hover:border-neon-400 hover:text-neon-400 disabled:opacity-60"
             >
               {suggestion}
             </button>

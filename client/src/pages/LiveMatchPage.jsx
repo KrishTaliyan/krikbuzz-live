@@ -71,48 +71,57 @@ export default function LiveMatchPage() {
     );
   }
 
+  // Phone and tablet: one column, in this order. Laptop and wider: the match on the left (score,
+  // crease, this over, the tabs) and the things a fan does on the right (predict, ask, alerts).
+  // The order in the page is the same on every screen, so keyboard and screen-reader order match.
   return (
-    <div className="mx-auto max-w-3xl space-y-4">
+    <div className="mx-auto max-w-3xl space-y-4 lg:max-w-6xl">
       <title>{`${live.match.title} · Krikbuzz Live`}</title>
       {live.savedAt && <SavedCopyNotice savedAt={live.savedAt} />}
-      <ScorePanel
-        match={live.match}
-        latestBall={latestBall}
-        scoreboard={live.scoreboard}
-        connection={live.connection}
-        watching={live.watching}
-        momentBall={momentBall}
-      />
-      <div className="grid gap-4 sm:grid-cols-2">
-        <CreasePanel latestBall={latestBall} />
-        <ThisOver balls={live.balls} latestBall={latestBall} />
+      <div className="grid grid-cols-[minmax(0,1fr)] gap-4 lg:grid-cols-[minmax(0,1fr)_22rem] lg:items-start xl:grid-cols-[minmax(0,1fr)_24rem]">
+        <ScorePanel
+          match={live.match}
+          latestBall={latestBall}
+          scoreboard={live.scoreboard}
+          connection={live.connection}
+          watching={live.watching}
+          momentBall={momentBall}
+        />
+        <div className="grid grid-cols-[minmax(0,1fr)] gap-4 sm:grid-cols-2 lg:col-start-1 lg:grid-cols-[minmax(0,1fr)] xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+          <CreasePanel latestBall={latestBall} />
+          <ThisOver balls={live.balls} latestBall={latestBall} />
+        </div>
+        <aside aria-label="Play along" className="space-y-4 lg:col-start-2 lg:row-span-3 lg:row-start-1">
+          <PredictionCard
+            target={nextOver}
+            latestBall={latestBall}
+            predictions={predictions.predictions}
+            submit={predictions.submit}
+            submitting={predictions.submitting}
+            submitError={predictions.submitError}
+            clearSubmitError={predictions.clearSubmitError}
+          />
+          <AskPanel matchId={matchId} />
+          <WicketAlerts alerts={wicketAlerts} />
+        </aside>
+        <div className="min-w-0 lg:col-start-1">
+          <Tabs
+            label="Match details"
+            activeId={activeTab}
+            onChange={setActiveTab}
+            tabs={[
+              { id: 'feed', label: 'Ball by ball', shortLabel: 'Balls', content: <BallFeed balls={live.balls} commentary={live.commentary} /> },
+              { id: 'scorecard', label: 'Scorecard', content: <ScorecardPanel scoreboard={live.scoreboard} /> },
+              {
+                id: 'leaderboard',
+                label: 'Leaderboard',
+                content: <LeaderboardPanel board={predictions.board} onRetry={predictions.retryBoard} />,
+              },
+              { id: 'chat', label: 'Chat', content: <ChatPanel chat={chat} /> },
+            ]}
+          />
+        </div>
       </div>
-      <PredictionCard
-        target={nextOver}
-        latestBall={latestBall}
-        predictions={predictions.predictions}
-        submit={predictions.submit}
-        submitting={predictions.submitting}
-        submitError={predictions.submitError}
-        clearSubmitError={predictions.clearSubmitError}
-      />
-      <AskPanel matchId={matchId} />
-      <WicketAlerts alerts={wicketAlerts} />
-      <Tabs
-        label="Match details"
-        activeId={activeTab}
-        onChange={setActiveTab}
-        tabs={[
-          { id: 'feed', label: 'Ball by ball', shortLabel: 'Balls', content: <BallFeed balls={live.balls} commentary={live.commentary} /> },
-          { id: 'scorecard', label: 'Scorecard', content: <ScorecardPanel scoreboard={live.scoreboard} /> },
-          {
-            id: 'leaderboard',
-            label: 'Leaderboard',
-            content: <LeaderboardPanel board={predictions.board} onRetry={predictions.retryBoard} />,
-          },
-          { id: 'chat', label: 'Chat', content: <ChatPanel chat={chat} /> },
-        ]}
-      />
       {/* Screen readers hear wickets, boundaries and innings changes, not every single ball. */}
       <p className="sr-only" aria-live="polite">
         {announcement}
