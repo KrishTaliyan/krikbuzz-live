@@ -50,14 +50,16 @@ export const config = {
   // instead of being published unchecked (see services/chat.service.js).
   ai: {
     apiKey: process.env.AI_API_KEY ?? '',
-    baseUrl: (process.env.AI_BASE_URL ?? 'https://api.groq.com/openai/v1').replace(/\/+$/, ''),
+    baseUrl: (process.env.AI_BASE_URL ?? 'https://generativelanguage.googleapis.com/v1beta/openai').replace(/\/+$/, ''),
     model: process.env.AI_MODEL ?? '',
-    timeoutMs: Number(process.env.AI_TIMEOUT_MS ?? 6000),
+    reasoningEffort: process.env.AI_REASONING_EFFORT ?? '',
+    timeoutMs: Number(process.env.AI_TIMEOUT_MS ?? 10_000),
     // Shares of the provider's quota. Commentary only runs while fans are watching; set its limits
     // well below the provider's so moderation and Ask always have room (see ARCHITECTURE.md).
-    commentaryPerMinute: Number(process.env.AI_COMMENTARY_PER_MINUTE ?? 6),
-    commentaryPerDay: Number(process.env.AI_COMMENTARY_PER_DAY ?? 1500),
-    askPerMinute: Number(process.env.AI_ASK_PER_MINUTE ?? 10),
+    // The defaults fit a free tier of about 15 calls a minute and 500 a day.
+    commentaryPerMinute: Number(process.env.AI_COMMENTARY_PER_MINUTE ?? 4),
+    commentaryPerDay: Number(process.env.AI_COMMENTARY_PER_DAY ?? 250),
+    askPerMinute: Number(process.env.AI_ASK_PER_MINUTE ?? 5),
   },
 };
 

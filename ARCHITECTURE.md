@@ -438,8 +438,8 @@ sequenceDiagram
   dismissal on a wicket; "six", "four" and "boundary" only on such balls. A failing line is never
   shown; it is counted in `/api/status` and the ball gets a template line instead.
 - **Budget**: calls only while at least one fan is connected, evenly spaced
-  (`AI_COMMENTARY_PER_MINUTE`, default 6, so batches form by themselves at 24 balls a minute) and
-  capped per day (`AI_COMMENTARY_PER_DAY`, default 1500). When a fan connects, up to 6 balls from
+  (`AI_COMMENTARY_PER_MINUTE`, default 4: at 24 balls a minute each call covers about 6 balls) and
+  capped per day (`AI_COMMENTARY_PER_DAY`, default 250). When a fan connects, up to 6 balls from
   the previous 2 minutes are commented too (at most once a minute).
 - **Failure**: the server writes the line itself (`commentaryTemplates.js`): a few phrasings per
   kind of ball (wicket by type, six, four, dot, extras), plus the context that matters (a fifty or
@@ -481,6 +481,13 @@ flowchart LR
   the AI into writing something, its draft still has to pass the checks (tested with a model that
   obeys the injected instruction: the fan gets "could not check", never the made-up number).
 - **Unavailable AI**: `503` with `Retry-After`; the app shows the message and counts down.
+- **Readable answers**: a draft is also sent back if it uses a placeholder twice, writes a unit after
+  a value that already ends in words ("{F7} runs per over" when F7 is "7.71 runs per over"), or
+  repeats a name the value starts with. These came from testing the real model; the stand-in AI
+  never made them.
+- **Real model**: Gemini 3.5 Flash-Lite on the free tier with `reasoning_effort: low`, about 1.5 s
+  a call instead of 4–5 s at its default level; the 10 s timeout covers the slowest replies seen.
+  Google sometimes answers `503` (overloaded), which is handled like any outage.
 
 **At 100,000 fans:** commentary costs the same for 1 fan or 100,000: one AI call per batch of
 balls, one MongoDB write and one broadcast per line. Ask builds the facts once per ball, not per
@@ -532,6 +539,7 @@ to Redis.
 | Commentary checked with simple rules (numbers, names, wicket and boundary words) | Catches the inventions that matter without a second AI call | Can reject a harmless line (e.g. "four" used in another sense); that ball gets a template line |
 | Template commentary when the AI cannot write a line | Every ball has commentary even with no key, no quota or nobody watching; it is labelled, never passed off as AI | Template lines repeat their phrasing more than an AI would |
 | Commentary only while fans watch, within per-minute and per-day budgets | Fits free-tier quotas and leaves room for moderation and Ask | Balls bowled with nobody watching (beyond the 2-minute catch-up) keep their template line |
+| Gemini 3.5 Flash-Lite with a low reasoning level | Free, about 1.5 s a reply, and it passed our own checks when four models were compared | A free tier: about 15 calls a minute and 500 a day shared by moderation, commentary and Ask; Google may use free-tier prompts (match facts, fan questions, chat messages being moderated) to improve its products |
 | Ask works without logging in, with one small shared quota | The contract does not require a token for Ask | Fans who are not logged in compete for 10 questions a minute |
 | Predictions kept 7 days (TTL index) | Storage stays bounded while the demo match runs for weeks | The leaderboard covers the last 7 days, not all time |
 | Render free plan kept awake by an uptime pinger, instead of a paid always-on instance | Free, as the challenge requires, and supports WebSockets | A Render restart drops every socket (clients reconnect and replay); if the pinger stops, the server sleeps after 15 min and the match pauses |

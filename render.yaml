@@ -39,8 +39,10 @@ services:
       - key: SIMULATOR_INTERVAL_MS
         value: "2500"
       - key: AI_BASE_URL
-        value: https://api.groq.com/openai/v1
+        value: https://generativelanguage.googleapis.com/v1beta/openai
       - key: AI_API_KEY
         sync: false
       - key: AI_MODEL
-        sync: false
+        value: gemini-3.5-flash-lite
+      - key: AI_REASONING_EFFORT
+        value: low

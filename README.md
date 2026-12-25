@@ -32,7 +32,7 @@ continues from the balls stored in MongoDB.
 | Backend | Node.js 22, Express 5 (ES modules), native WebSockets (`ws`) |
 | Auth | JWT bearer tokens, bcrypt password hashing |
 | Database | MongoDB (Atlas in production), Mongoose |
-| AI | Any OpenAI-compatible chat-completions API (Groq, Google Gemini's OpenAI endpoint…), chosen with `AI_BASE_URL`, `AI_API_KEY` and `AI_MODEL` |
+| AI | Google Gemini 3.5 Flash-Lite (free tier) through its OpenAI-compatible endpoint; any OpenAI-compatible API (Groq, OpenRouter…) works, chosen with `AI_BASE_URL`, `AI_API_KEY` and `AI_MODEL` |
 | Tests | Vitest, Supertest, mongodb-memory-server |
 | Hosting | Vercel (frontend), Render (backend), MongoDB Atlas |
 
@@ -48,7 +48,7 @@ continues from the balls stored in MongoDB.
 | M3 | WebSocket hub `/ws?matchId=&since=`: fan-out to every fan, reconnect replay with no gaps or duplicates, slow-consumer protection, heartbeats, live audience count. Live match screen: score, batters and bowler, this over, ball-by-ball feed, full scorecard, auto-reconnect with a "caught up on N balls" notice | ✅ Done (load-tested with 50 fans locally and on the live link) |
 | M4 | Over predictions and leaderboard: a "Predict the next over" card on the live screen (runs bucket `0-5`, `6-10` or `11+`, one tap to lock in), locked from the over's first ball, one per fan per over (unique index in MongoDB), scored automatically from the stored balls when the over ends (10 right bucket, 3 neighbouring bucket), your result shown live, and a Leaderboard tab added up from stored predictions that updates over the WebSocket after every over | ✅ Done |
 | M5 | Fan chat: a Chat tab on the live screen, logged-in fans only, stored in MongoDB and sent to every fan over the WebSocket; 5 messages per fan per 10 s (checked before moderation, so rejected messages count too); a local word list then AI moderation, abusive messages → 422; if the AI cannot check a message it is held and published only after a later check approves it | ✅ Done (tested with a stand-in AI; needs `AI_API_KEY` and `AI_MODEL` on the server, see [Chat moderation](#chat-moderation)) |
-| M6 | AI commentary: one line per ball, written in the background (never delays the feed), checked against that ball's stored facts, saved on the ball and sent as a separate `commentary` message; when the AI cannot write one, a plain line is built from the same ball data and shown without the AI tag. "Ask the match": answers from facts the server calculates from MongoDB, the AI writes placeholders instead of numbers, unanswerable questions are refused, each answer shows the facts it used | ✅ Done (tested with a stand-in AI; needs `AI_API_KEY` and `AI_MODEL` on the server, see [AI features](#ai-features)) |
+| M6 | AI commentary: one line per ball, written in the background (never delays the feed), checked against that ball's stored facts, saved on the ball and sent as a separate `commentary` message; when the AI cannot write one, a plain line is built from the same ball data and shown without the AI tag. "Ask the match": answers from facts the server calculates from MongoDB, the AI writes placeholders instead of numbers, unanswerable questions are refused, each answer shows the facts it used | ✅ Done (checked against Gemini 3.5 Flash-Lite; needs `AI_API_KEY` on the server, see [AI features](#ai-features)) |
 | Bonus | Voice "Ask the match": ask with the microphone, hear the answer read aloud (browsers with speech support: Chrome, Edge, Safari) | ✅ Done (checked in a headless browser with the speech APIs stubbed; needs a real microphone to try by hand) |
 | M7 | Responsive, accessible UI with loading, empty and error states | 🟡 In progress (done for the live match screen: loading/error/empty states, keyboard tabs, screen-reader announcements for key moments, reduced motion) |
 | G1 | WebSocket hub across 2 instances with Redis pub/sub | ⏳ Planned |
@@ -136,12 +136,13 @@ See [`server/.env.example`](server/.env.example).
 | `SIMULATOR_ENABLED` | no | `false` turns the demo match simulator off (for extra instances), default `true` |
 | `SIMULATOR_INTERVAL_MS` | no | Time between deliveries, default `2500` (the brief requires ≤ 3000) |
 | `AI_API_KEY` | for AI | API key of the AI provider. Without it (and `AI_MODEL`) chat messages are held, never published unchecked |
-| `AI_MODEL` | for AI | Model name at that provider |
-| `AI_BASE_URL` | no | OpenAI-compatible API base URL, default `https://api.groq.com/openai/v1` (Groq). For Google Gemini: `https://generativelanguage.googleapis.com/v1beta/openai` |
-| `AI_TIMEOUT_MS` | no | How long to wait for the AI, default `6000` |
-| `AI_COMMENTARY_PER_MINUTE` | no | Most AI calls for commentary per minute, default `6` (`0` turns commentary off) |
-| `AI_COMMENTARY_PER_DAY` | no | Most AI calls for commentary per UTC day, default `1500` |
-| `AI_ASK_PER_MINUTE` | no | Most AI calls for Ask answers per minute, across all fans, default `10` |
+| `AI_MODEL` | for AI | Model name at that provider, e.g. `gemini-3.5-flash-lite` |
+| `AI_BASE_URL` | no | OpenAI-compatible API base URL, default `https://generativelanguage.googleapis.com/v1beta/openai` (Google Gemini). For Groq: `https://api.groq.com/openai/v1` |
+| `AI_REASONING_EFFORT` | no | Sent as `reasoning_effort` when set; `low` makes reasoning models like Gemini 3.5 Flash-Lite reply in about 1.5 s instead of 4–5 s. Leave empty for models that do not accept it |
+| `AI_TIMEOUT_MS` | no | How long to wait for the AI, default `10000` |
+| `AI_COMMENTARY_PER_MINUTE` | no | Most AI calls for commentary per minute, default `4` (`0` turns commentary off) |
+| `AI_COMMENTARY_PER_DAY` | no | Most AI calls for commentary per UTC day, default `250` |
+| `AI_ASK_PER_MINUTE` | no | Most AI calls for Ask answers per minute, across all fans, default `5` |
 
 ## Test logins
 
@@ -261,8 +262,8 @@ ball data.
   reconnects gets it with the replayed ball. In the app an AI line carries an "AI" tag; a fallback
   line does not.
 - **Within budget.** AI calls only while at least one fan is watching, at most
-  `AI_COMMENTARY_PER_MINUTE` (default 6; balls that arrive meanwhile share the next call) and
-  `AI_COMMENTARY_PER_DAY` (default 1500), so commentary cannot use up the quota moderation needs.
+  `AI_COMMENTARY_PER_MINUTE` (default 4; balls that arrive meanwhile share the next call) and
+  `AI_COMMENTARY_PER_DAY` (default 250), so commentary cannot use up the quota moderation needs.
   When a fan opens the match, balls from the 2 minutes before also get lines.
 - **Failure handling.** If the AI is down, not configured, slow, over budget, nobody is watching, or
   its line fails a check, the server writes the line itself: templates filled with that ball's stored
@@ -301,7 +302,7 @@ ball data.
   shows them under "Based on…".
 
 **Limits:** a logged-in fan can ask 6 questions a minute; fans who are not logged in share 10 a
-minute. AI calls for answers are capped by `AI_ASK_PER_MINUTE` (default 10). The same question about
+minute. AI calls for answers are capped by `AI_ASK_PER_MINUTE` (default 5). The same question about
 the same ball is answered once and served to everyone from a cache. If the AI is unavailable, Ask
 answers `503` "Ask the match is unavailable right now…".
 
@@ -310,8 +311,17 @@ by voice and the answer is read aloud; "Listen" reads any answer.
 
 ### Turning the AI on
 
-Set `AI_API_KEY` and `AI_MODEL` (and `AI_BASE_URL` if the provider is not Groq) in `server/.env`
-locally or in the Render dashboard. The server logs which provider and model it uses at startup, and
+The live app uses Google Gemini's free tier: `AI_MODEL=gemini-3.5-flash-lite` and
+`AI_REASONING_EFFORT=low`, with the key from Google AI Studio in `AI_API_KEY`. Set them in
+`server/.env` locally or in the Render dashboard (`AI_BASE_URL` only for another provider).
+
+**Why this model:** I tested four models on Google's free tier with our real commentary and Ask
+code, on stored balls. Gemini 4 Hydrogen returned empty replies (its thinking used up the reply
+limit), Gemini 4 Helium took 11–30 s, Gemini 3.1 Flash-Lite often broke its JSON. Gemini 3.5
+Flash-Lite with a low reasoning level passed: all 30 commentary lines passed the checks, the
+brief's five example questions were answered from the facts, the toss, the winner and a prompt
+injection were refused, and calls took about 1.5 s (3 s at most).
+ The server logs which provider and model it uses at startup, and
 `GET /api/status` shows whether the AI is available, its commentary calls today, and how many lines
 the AI and the fallback have written since the server started.
 
@@ -412,3 +422,4 @@ every change, and nothing was committed until it passed the checks listed below.
 | 24 Dec | Chat and moderation (M5) | Drafted the chat service, the AI client, the moderation prompt and word list, the chat tab and the tests | Rate limit before moderation, so rejected messages count; a word list for clear abuse that works without the AI; when the AI cannot answer, hold the message and publish it only after a later check, never fail open; one OpenAI-compatible AI client so the provider is a setting, not code | 36 new tests (166 in total), incl. 10 simultaneous messages → exactly 5 accepted, and an AI outage → held → published after the AI is back; broke the rate-limit order, the slot counting and the hold-on-failure on purpose to confirm tests fail; ran the server with a local stand-in AI and drove the chat in a headless browser: post, another fan's message live in 18 ms, rejection with reason, held during an outage then published 15 s after recovery, 429 countdown |
 | 24 Dec | AI commentary and Ask (M6) | Drafted the fact sheet, the Ask and commentary services, the checks, the Ask card with voice input, and the tests | The AI never writes a number: it answers with placeholders the server fills from facts our code calculated, and a draft that fails a check is never shown; every commentary line is checked against its ball (numbers, names, wickets, boundaries); commentary only runs while fans watch and within a budget, so moderation keeps its share of the quota | 46 new tests (212 in total), incl. facts checked against totals added up from the public ball feed, and a question that talks the AI into a made-up score; broke 9 guarantees on purpose to confirm tests fail (one test was too weak and was rewritten); ran the server with a local stand-in AI and drove it in a headless browser: answer matching the scoreboard, refusal, made-up number never shown, voice question answered aloud, commentary on the right ball, catch-up lines 0.5 s after opening, AI outage → clear message. A real model has not been tried yet (no key) |
 | 25 Dec | Commentary fallback and more Ask facts | Drafted the template lines, the fallback paths in the commentary service, the new facts and the tests | My idea: fans should never see a ball without commentary, so when the AI cannot write a line the server fills a template from that ball's own data; it is stored as `template` and shown without the AI tag, so nothing is passed off as AI, and an AI line may replace a template, never the reverse. Also added the facts the brief's example questions need (wickets fallen, current run rate, sixes, the last over ball by ball) | 216 tests in total (the commentator tests were rewritten), incl. every template line of a whole simulated game passing the same checks as AI lines; broke 3 guarantees on purpose (a template overwriting an AI line, no fallback when the AI is down, no fallback for a line that fails a check) to confirm tests fail; reviewing the diff found that a template line that failed to build could throw into the simulator's ball event, so it now runs in the background, with a test that failed before the fix; ran the server without a key and checked in a headless browser that every new ball shows its stored template line with no AI tag; with the stand-in AI: all 15 browser checks pass and 12 AI lines arrived in 40 s over the WebSocket |
+| 25 Dec | Real AI model | Drafted a script that runs our real commentary and Ask code against a model on stored balls, and the fixes it pointed to | Gemini 3.5 Flash-Lite on the free tier, chosen by testing four models on our own checks rather than by reputation; a low reasoning level and a 10 s timeout; budgets lowered to fit about 15 calls a minute and 500 a day | First run against the real model showed what the stand-in AI could not: replies slower than our 6 s timeout, commentary JSON cut off by the reply limit, and answers that used a fact twice or added "runs" after a value that already had it. After the fixes: 30/30 commentary lines passed the checks, the five example questions from the brief answered correctly, the toss, the winner and a prompt injection refused, 15/15 calls (median 1.5 s); 221 tests |

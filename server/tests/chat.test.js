@@ -113,6 +113,16 @@ describe('AI client', () => {
     expect(JSON.parse(options.body)).toMatchObject({ model: 'test-model', temperature: 0, messages: [{ role: 'system' }, { role: 'user', content: 'hello' }] });
   });
 
+  it('asks for a reasoning level only when one is configured', async () => {
+    const fetchImpl = vi.fn(async () => okResponse('ok'));
+    const plain = new LlmClient({ apiKey: 'k', baseUrl: 'https://ai.example/v1', model: 'm', fetchImpl });
+    const quick = new LlmClient({ apiKey: 'k', baseUrl: 'https://ai.example/v1', model: 'm', reasoningEffort: 'low', fetchImpl });
+    await plain.complete({ system: 's', user: 'u' });
+    await quick.complete({ system: 's', user: 'u' });
+    expect(JSON.parse(fetchImpl.mock.calls[0][1].body)).not.toHaveProperty('reasoning_effort');
+    expect(JSON.parse(fetchImpl.mock.calls[1][1].body).reasoning_effort).toBe('low');
+  });
+
   it('is unavailable without a key, and never calls the network', async () => {
     const fetchImpl = vi.fn();
     const client = new LlmClient({ apiKey: '', baseUrl: 'https://ai.example/v1', model: 'm', fetchImpl });

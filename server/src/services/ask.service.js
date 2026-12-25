@@ -37,8 +37,9 @@ anything not in them is unknown.
 
 Rules:
 1. Never write a number yourself, in digits or in words. Write the placeholder of the fact that holds it,
-   like {F7}; the server replaces it with the fact's value. Placeholders insert the whole value, so
-   write sentences that read well around it.
+   like {F7}; the server replaces it with the fact's whole value, exactly as listed. So use each
+   placeholder once, and do not add units or repeat the value's words around it: write
+   "The run rate is {F7}." when F7 is "7.71 runs per over", not "{F7} runs per over".
 2. Never calculate, compare numbers to derive new ones, estimate or predict. If the answer needs a number
    that is not already in a fact, the question cannot be answered.
 3. Only mention players and teams that appear in the facts.
@@ -86,7 +87,14 @@ export function checkAnswer(draft, sheet) {
   for (const [, inside] of draft.matchAll(/\{([^}]*)\}/g)) {
     const fact = byId.get(inside.trim());
     if (!fact) return { ok: false, reason: `{${inside}} is not one of the facts` };
-    if (!used.includes(fact)) used.push(fact);
+    if (used.includes(fact)) return { ok: false, reason: `it used {${fact.id}} more than once; a placeholder inserts the whole value, so use it once` };
+    used.push(fact);
+  }
+  // A unit written after a value that already ends in words reads badly: "{F7} runs per over" when
+  // F7 is "7.71 runs per over", or "{F3} runs" when F3 is "56 off 38 balls, not out".
+  for (const [, inside, unit] of draft.matchAll(/\{([^}]*)\}\s*(runs?|wickets?|balls?|overs?|sixes|fours|extras|deliveries)\b/gi)) {
+    const { id, value } = byId.get(inside.trim());
+    if (!/\d$/.test(value)) return { ok: false, reason: `it wrote "${unit}" right after {${id}}, which already inserts "${value}"` };
   }
 
   // Everything the AI wrote itself, i.e. the draft without the placeholders.
@@ -97,6 +105,12 @@ export function checkAnswer(draft, sheet) {
   const allowedNames = [...sheet.names, ...sheet.facts.map((fact) => fact.label.replace(/[^A-Za-z\s-]/g, ' '))];
   const name = findUnknownName(ownWords, { allowedNames, knownNames: sheet.names });
   if (name) return { ok: false, reason: `it mentions "${name}", which is not a player or team in the facts` };
+  // Writing a name that the value already starts with reads badly: "Dhruv Chatterjee has scored {F9}"
+  // when F9 is "Dhruv Chatterjee, 2 off 2 balls".
+  for (const fact of used) {
+    const repeatedName = sheet.names.find((known) => fact.value.startsWith(known) && ownWords.includes(known));
+    if (repeatedName) return { ok: false, reason: `it wrote "${repeatedName}" itself, but {${fact.id}} already starts with that name` };
+  }
 
   const text = draft.replace(/\{([^}]*)\}/g, (_, inside) => byId.get(inside.trim()).value);
   return { ok: true, text, used };
@@ -135,7 +149,7 @@ function tooManyRequests(message, retryAfterMs) {
 export class AskService {
   constructor({
     llm,
-    aiPerMinute = 10,
+    aiPerMinute = 5,
     loadLatestSeq = findLatestSeq,
     loadGame = loadCurrentGame,
     now = Date.now,

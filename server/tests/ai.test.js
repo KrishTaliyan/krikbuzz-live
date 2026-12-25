@@ -215,6 +215,10 @@ describe('answer checks', () => {
     ['The top scorer is {F9}.', /not one of the facts/],
     ['The top scorer is {score}.', /not one of the facts/],
     ['The best is {F2}, ahead of Virat Kohli.', /"Virat"/],
+    ['The top scorer is {F2}, and that is {F2}.', /used \{F2\} more than once/],
+    ['Aarav Menon has {F3} runs.', /wrote "runs" right after \{F3\}, which already inserts "56 off 38 balls, not out"/],
+    ['The Blazers made {F1} runs.', /wrote "runs" right after \{F1\}/],
+    ['Aarav Menon is the top scorer: {F2}.', /wrote "Aarav Menon" itself, but \{F2\} already starts with that name/],
   ])('rejects %j', (draft, reason) => {
     const checked = checkAnswer(draft, sheet);
     expect(checked.ok).toBe(false);

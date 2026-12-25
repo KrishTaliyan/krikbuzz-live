@@ -19,10 +19,13 @@ export class AiUnavailableError extends Error {
 }
 
 export class LlmClient {
-  constructor({ apiKey, baseUrl, model, timeoutMs = 6000, fetchImpl = globalThis.fetch, now = Date.now }) {
+  constructor({ apiKey, baseUrl, model, reasoningEffort = '', timeoutMs = 10_000, fetchImpl = globalThis.fetch, now = Date.now }) {
     this.apiKey = apiKey;
     this.baseUrl = baseUrl;
     this.model = model;
+    // How long a reasoning model thinks before answering (e.g. 'low': much faster replies). Sent only
+    // when set, because not every provider or model accepts it.
+    this.reasoningEffort = reasoningEffort;
     this.timeoutMs = timeoutMs;
     this.fetchImpl = fetchImpl;
     this.now = now;
@@ -56,6 +59,7 @@ export class LlmClient {
           ],
           temperature,
           max_tokens: maxTokens,
+          ...(this.reasoningEffort && { reasoning_effort: this.reasoningEffort }),
         }),
         signal: AbortSignal.timeout(this.timeoutMs),
       });
