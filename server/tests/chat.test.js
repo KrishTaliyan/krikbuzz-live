@@ -150,6 +150,28 @@ describe('AI client', () => {
     const fetchImpl = vi.fn((url, { signal }) => new Promise((resolve, reject) => signal.addEventListener('abort', () => reject(signal.reason))));
     const client = new LlmClient({ apiKey: 'k', baseUrl: 'https://ai.example/v1', model: 'm', timeoutMs: 50, fetchImpl });
     await expect(client.complete({ system: 's', user: 'u' })).rejects.toThrow('timed out');
+    expect(client.lastFailure.reason).toBe('timed out');
+  });
+
+  it('logs why a request failed, without the key, and keeps only a short reason for /api/status', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const body = '{"error": {"code": 503, "message": "The model is overloaded. Request from key secret-key-123."}}';
+    const fetchImpl = vi.fn(async () => new Response(body, { status: 503 }));
+    const at = Date.parse('2026-12-25T15:00:00Z');
+    const client = new LlmClient({ apiKey: 'secret-key-123', baseUrl: 'https://ai.example/v1', model: 'm', fetchImpl, now: () => at });
+
+    await expect(client.complete({ system: 's', user: 'u' })).rejects.toThrow('HTTP 503');
+    const line = warn.mock.calls.at(-1).join(' ');
+    expect(line).toContain('HTTP 503; paused for 15 s');
+    expect(line).toContain('The model is overloaded');
+    expect(line).not.toContain('secret-key-123');
+    expect(client.lastFailure).toEqual({ reason: 'answered with HTTP 503', at: '2026-12-25T15:00:00.000Z' });
+
+    fetchImpl.mockImplementation(async () => new Response(JSON.stringify({ choices: [{ message: { content: '' }, finish_reason: 'length' }] }), { status: 200 }));
+    client.pausedUntil = 0;
+    await expect(client.complete({ system: 's', user: 'u' })).rejects.toThrow('empty or unexpected reply');
+    expect(warn.mock.calls.at(-1).join(' ')).toContain('finish_reason: length');
+    warn.mockRestore();
   });
 });
 

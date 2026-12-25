@@ -30,6 +30,8 @@ export class LlmClient {
     this.fetchImpl = fetchImpl;
     this.now = now;
     this.pausedUntil = 0;
+    // The last failed request, for /api/status: a short reason and when it happened.
+    this.lastFailure = null;
   }
 
   get configured() {
@@ -64,9 +66,10 @@ export class LlmClient {
         signal: AbortSignal.timeout(this.timeoutMs),
       });
     } catch (error) {
-      this.pause(DEFAULT_PAUSE_MS);
       const timedOut = error.name === 'TimeoutError' || error.name === 'AbortError';
-      throw new AiUnavailableError(timedOut ? 'The AI provider timed out' : 'The AI provider could not be reached');
+      throw timedOut
+        ? this.fail('timed out', { pauseMs: DEFAULT_PAUSE_MS, detail: `no reply within ${this.timeoutMs} ms` })
+        : this.fail('could not be reached', { pauseMs: DEFAULT_PAUSE_MS, detail: error.cause?.code ?? error.message });
     }
 
     if (!response.ok) {
@@ -76,19 +79,34 @@ export class LlmClient {
         response.status === 429 && Number.isFinite(retryAfterSeconds) && retryAfterSeconds > 0
           ? Math.min(MAX_PAUSE_MS, retryAfterSeconds * 1000)
           : DEFAULT_PAUSE_MS;
-      this.pause(pauseMs);
-      throw new AiUnavailableError(`The AI provider answered with HTTP ${response.status}`, { status: response.status });
+      const detail = await response.text().catch(() => '');
+      throw this.fail(`answered with HTTP ${response.status}`, { pauseMs, detail, status: response.status });
     }
 
     const data = await response.json().catch(() => null);
     const text = data?.choices?.[0]?.message?.content;
     if (typeof text !== 'string' || text.trim() === '') {
-      throw new AiUnavailableError('The AI provider sent an empty or unexpected reply');
+      const detail = data ? `finish_reason: ${data.choices?.[0]?.finish_reason ?? 'none'}` : 'the reply was not JSON';
+      throw this.fail('sent an empty or unexpected reply', { detail });
     }
     return text.trim();
   }
 
   pause(ms) {
     this.pausedUntil = Math.max(this.pausedUntil, this.now() + ms);
+  }
+
+  // Pauses if asked to, records and logs the failure, and returns the error for the caller to throw.
+  // The log line keeps the provider's own words (trimmed, with the key taken out) because they say
+  // what actually went wrong (rate limit, overload, bad request). /api/status is public, so it only
+  // gets the short reason: a provider's error text can name the account's project.
+  fail(reason, { pauseMs = 0, detail = '', status = null } = {}) {
+    if (pauseMs > 0) this.pause(pauseMs);
+    this.lastFailure = { reason, at: new Date(this.now()).toISOString() };
+    let words = String(detail).replace(/\s+/g, ' ').trim();
+    if (this.apiKey) words = words.replaceAll(this.apiKey, '[key]');
+    const paused = pauseMs > 0 ? `; paused for ${Math.round(pauseMs / 1000)} s` : '';
+    console.warn(`[ai] request failed: ${reason}${paused}${words ? ` (${words.slice(0, 300)})` : ''}`);
+    return new AiUnavailableError(`The AI provider ${reason}`, { status });
   }
 }

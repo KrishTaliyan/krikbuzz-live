@@ -395,7 +395,10 @@ flowchart TD
   pauses during an AI outage, which is better than publishing unchecked messages.
 - **One AI client for every AI feature** (`services/llmClient.js`): any OpenAI-compatible API, chosen
   by environment variables, with a timeout and a pause after failures (as long as the provider asks
-  on a 429), so an outage fails fast instead of making every request wait.
+  on a 429), so an outage fails fast instead of making every request wait. Every failed request is
+  logged with the provider's own error text (trimmed, key removed: Render's logs are private), and
+  `/api/status` shows only a short reason and the time, because a provider's error text can name
+  the account's project.
 - Chat history is public like the scoreboard; posting needs a login. Messages are deleted after 3
   days (TTL index). React escapes message text, so a message cannot inject HTML.
 

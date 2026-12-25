@@ -25,6 +25,7 @@ export function describeAi({ llm, commentator, ask }) {
   return {
     configured: llm.configured,
     available: llm.isAvailable(),
+    lastFailure: llm.lastFailure,
     commentary: commentator ? commentator.status() : null,
     ask: ask ? { ...ask.counts } : null,
   };
