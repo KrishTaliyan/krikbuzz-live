@@ -540,9 +540,10 @@ fans.
 3. **Atlas's free cluster, at about 100 requests a second.** It allows 100 operations a second and 500
    connections. A page load is one small query and a reconnect one replay query, so a reconnect
    storm after a deploy is the risk; the client's random 0.5–10 s back-off spreads it out.
-4. **Render's monthly bandwidth, by total watching time.** 5 GB a month at about 1.5 MB per fan-hour
-   is about 3,300 fan-hours; 100,000 fans would use it in about two minutes, after which Render
-   suspends the free service until the next month.
+4. **Render's monthly bandwidth, by total watching time.** Of the 5 GB a month, the server's own
+   database and AI traffic may take roughly 2.5–3 GB when it runs all month (section 14), leaving about
+   1,300 fan-hours at about 1.5 MB per fan-hour; 100,000 fans would use all 5 GB in about two minutes,
+   after which Render suspends the free service until the next month.
 
 ### Already in place
 
@@ -655,7 +656,7 @@ submission. What could stop it, and what handles each case:
 | A stalled match on a server that still answers | `/api/status` returns 503 when the last ball is over 15 s old, so the uptime monitor emails an alert |
 | Storage filling up | Only the current and previous games are kept (~520 balls). Predictions are deleted after 7 days and chat after 3 days by TTL indexes |
 | Memory slowly leaking | Soak test: 150 games (about a day of balls) with 27,000+ fan sessions; heap stayed flat (22.6 → 22.8 MB) and no connection was left behind |
-| Render's free plan includes 5 GB of outbound traffic a month, WebSocket messages included; with no card on file, going over suspends the free services until the next month | A connected tab uses about 1.5 MB an hour, so 5 GB is about 3,300 hours of watching a month. A tab left in the background closes its connection after a minute (section 7), so forgotten tabs cost nothing. Usage is on Render's Billing page (Monthly Included Usage) |
+| Render's free plan includes 5 GB of outbound traffic a month, WebSocket messages included; with no card on file, going over suspends the free services until the next month | The server's own traffic counts too: Render's billing page on 25 Dec showed 9 MB of service-initiated traffic (database and AI requests) after 2.4 instance hours, which would be roughly 2.5–3 GB for a month awake. That leaves about 2 GB for fans: a connected tab uses about 1.5 MB an hour, so about 1,300 hours of watching. A tab left in the background closes its connection after a minute (section 7), so forgotten tabs cost nothing. Usage is on Render's Billing page (Monthly Included Usage) and is re-checked once the server has run a full day |
 | Atlas free-cluster limits: 100 operations a second, 500 connections, 10 GB out per rolling 7 days (throttled beyond) | The scoreboard is built once per new ball (section 11), so a page load costs one small query (about 10 KB) instead of reading the whole game (about 200 KB); a replay reads only the missed balls |
 | A broken commit reaching the live link | GitHub Actions runs the tests and the client build on every push; Render deploys only after they pass (`autoDeployTrigger: checksPass`) |
 
