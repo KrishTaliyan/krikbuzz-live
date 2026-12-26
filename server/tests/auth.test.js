@@ -149,6 +149,14 @@ describe('failed login limit', () => {
     await from('203.0.113.5', right).expect(200);
   });
 
+  it('uses the address Cloudflare reports when there is one', async () => {
+    const viaCloudflare = (proxy, body) =>
+      request(app).post('/api/auth/login').set('CF-Connecting-IP', '192.0.2.44').set('X-Forwarded-For', proxy).send(body);
+    // Each attempt arrives through a different proxy, as on Render; the client is still the same.
+    for (let i = 0; i < LOGIN_ATTEMPT_LIMIT; i += 1) await viaCloudflare(`10.0.0.${i}`, wrong).expect(401);
+    await viaCloudflare('10.0.0.99', right).expect(429);
+  });
+
   it('does not limit other emails from the same address', async () => {
     for (let i = 0; i < LOGIN_ATTEMPT_LIMIT; i += 1) await from('203.0.113.5', wrong).expect(401);
     await signup({ name: 'Second Fan', email: 'second@example.com', password: 'square-cut-6' }).expect(201);

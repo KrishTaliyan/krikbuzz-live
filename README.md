@@ -146,7 +146,7 @@ See [`server/.env.example`](server/.env.example).
 | `AI_COMMENTARY_PER_MINUTE` | no | Most AI calls for commentary per minute, default `4` (`0` turns commentary off) |
 | `AI_COMMENTARY_PER_DAY` | no | Most AI calls for commentary per UTC day, default `250` |
 | `AI_ASK_PER_MINUTE` | no | Most AI calls for Ask answers per minute, across all fans, default `5` |
-| `TRUST_PROXY_HOPS` | no | Proxies in front of the server, default `1` (Render). Used to find each client's address for the failed-login limit; `0` when reached directly |
+| `TRUST_PROXY_HOPS` | no | Proxies in front of the server, default `1`. Used for the client's address in the failed-login limit when no `CF-Connecting-IP` header arrives (on Render, Cloudflare's header is used); `0` when reached directly |
 | `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` | for wicket alerts | Web Push key pair, made once with `npx web-push generate-vapid-keys`. Without both, alerts are off and the app does not offer them. The private key is a secret |
 | `VAPID_SUBJECT` | no | Sender identity for the push services (URL or `mailto:`), default the live site's URL |
 | `WICKET_ALERT_MIN_GAP_MS` | no | Fewest milliseconds between two alerts to the same device, default `600000` (10 minutes) |

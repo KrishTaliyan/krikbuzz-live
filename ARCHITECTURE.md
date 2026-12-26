@@ -670,8 +670,10 @@ flowchart LR
   Keyed by email and address together, because the demo fan's password is public: a per-email lock
   would let anyone lock every judge out of it by failing on purpose. Attempts are counted before the
   password check, so a burst of simultaneous guesses gets no extra tries. Signup is never limited,
-  so the challenge's load test can sign up many fans from one address. The address comes from the
-  proxy's `X-Forwarded-For` entry (`TRUST_PROXY_HOPS`, 1 on Render), which a client cannot forge.
+  so the challenge's load test can sign up many fans from one address. On Render the address comes
+  from `CF-Connecting-IP`, set by Cloudflare in front of Render (a client cannot forge it); Render's
+  own proxies vary per request, so `X-Forwarded-For` did not give a stable address there (found by
+  testing the live server). Without Cloudflare, Express's `req.ip` is used (`TRUST_PROXY_HOPS`).
   The count lives in memory, like the chat limit, and moves to Redis with several instances.
 
 ## 13. Technical trade-offs
