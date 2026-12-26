@@ -23,7 +23,7 @@ export default function CreasePanel({ latestBall }) {
           {batters.map((batter, index) => {
             const onStrike = index === 0 && !batter.out;
             return (
-              <tr key={batter.name} className={batter.out ? 'text-ink-400 line-through' : ''}>
+              <tr key={batter.name} className={batter.out ? 'text-ink-400 line-through' : onStrike ? 'bg-neon-400/[0.06]' : ''}>
                 <th scope="row" className="py-1.5 text-left font-semibold">
                   {batter.name}
                   {onStrike && (

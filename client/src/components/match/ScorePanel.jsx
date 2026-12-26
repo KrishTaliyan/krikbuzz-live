@@ -1,21 +1,24 @@
 import { AnimatePresence, motion } from 'framer-motion';
-import { endsInnings, ordinalInnings, plural } from '../../utils/cricket.js';
+import { endsInnings, ordinalInnings } from '../../utils/cricket.js';
 import { teamStyle } from '../../utils/teams.js';
 import ConnectionBadge from './ConnectionBadge.jsx';
 import MomentBurst from './MomentBurst.jsx';
 
-// The big live score. Everything shown comes from the latest ball's scoreAfter snapshot, plus the
-// result from the server's scoreboard once the game is over.
+// The big live score, read top to bottom: who is playing, the score, overs and run rate, then
+// the chase. Everything shown comes from the latest ball's scoreAfter snapshot, plus the result
+// from the server's scoreboard once the game is over.
 export default function ScorePanel({ match, latestBall, scoreboard, connection, watching, momentBall }) {
   const score = latestBall?.scoreAfter;
   const battingTeam = latestBall?.battingTeam ?? scoreboard.innings[0].battingTeam;
   const bowlingTeam = latestBall?.bowlingTeam ?? scoreboard.innings[0].bowlingTeam;
   const inningsNumber = latestBall?.innings ?? 1;
   const batting = teamStyle(battingTeam);
+  const bowling = teamStyle(bowlingTeam);
   const sameGame = scoreboard.game === (latestBall?.game ?? scoreboard.game);
   const result = sameGame ? scoreboard.result : null;
   const firstInnings = sameGame && inningsNumber === 2 ? scoreboard.innings[0] : null;
   const inningsOver = latestBall ? endsInnings(latestBall, match.oversPerInnings) : false;
+  const chase = !result && !inningsOver && score?.target ? chaseFigures(score, match.oversPerInnings) : null;
 
   return (
     <section
@@ -35,12 +38,17 @@ export default function ScorePanel({ match, latestBall, scoreboard, connection, 
         </p>
       </div>
 
-      <h1 id="score-heading" className="relative mt-5 flex items-center gap-2.5">
+      <h1 id="score-heading" className="relative mt-5 flex flex-wrap items-center gap-x-2.5 gap-y-1">
         <span aria-hidden="true" className="size-3 rounded-full" style={{ backgroundColor: batting.color }} />
         <span className="font-display text-2xl font-bold uppercase tracking-wide sm:text-3xl">{battingTeam}</span>
+        <span className="flex items-center gap-1.5 text-sm font-semibold text-ink-300">
+          <span className="font-medium text-ink-400">vs</span>
+          <span aria-hidden="true" className="size-2 rounded-full" style={{ backgroundColor: bowling.color }} />
+          {bowlingTeam}
+        </span>
       </h1>
 
-      <div className="relative mt-2 flex flex-wrap items-end justify-between gap-x-6 gap-y-2">
+      <div className="relative mt-2 flex flex-wrap items-end justify-between gap-x-6 gap-y-3">
         <p className="flex items-baseline gap-3">
           <AnimatePresence mode="popLayout" initial={false}>
             <motion.span
@@ -51,58 +59,65 @@ export default function ScorePanel({ match, latestBall, scoreboard, connection, 
               transition={{ duration: 0.25 }}
               className="font-display text-7xl font-bold leading-none tabular-nums sm:text-8xl"
             >
-              {score ? `${score.runs}/${score.wickets}` : '0/0'}
+              <span className="sr-only">{`${score?.runs ?? 0} for ${score?.wickets ?? 0}`}</span>
+              <span aria-hidden="true">{score ? `${score.runs}/${score.wickets}` : '0/0'}</span>
             </motion.span>
           </AnimatePresence>
           <span className="font-display text-2xl font-semibold text-ink-300 tabular-nums">
-            ({score?.overs ?? '0.0'} ov)
+            {score?.overs ?? '0.0'} <span className="text-lg">ov</span>
           </span>
         </p>
-        <dl className="flex gap-5 text-sm">
-          <div>
-            <dt className="text-xs uppercase tracking-wider text-ink-400">Run rate</dt>
-            <dd className="font-semibold tabular-nums">{(score?.runRate ?? 0).toFixed(2)}</dd>
-          </div>
-          {score?.target && !result && (
-            <div>
-              <dt className="text-xs uppercase tracking-wider text-ink-400">Target</dt>
-              <dd className="font-semibold tabular-nums">{score.target}</dd>
-            </div>
-          )}
+        <dl className="text-right">
+          <dt className="text-[11px] font-semibold uppercase tracking-wider text-ink-400">Run rate</dt>
+          <dd className="font-display text-2xl font-bold tabular-nums">{(score?.runRate ?? 0).toFixed(2)}</dd>
         </dl>
       </div>
 
-      <p className="relative mt-3 text-sm text-ink-300">
-        vs <span className="font-semibold text-white">{bowlingTeam}</span>
-        {firstInnings && (
-          <span className="tabular-nums">
-            {' '}
-            · {firstInnings.runs}/{firstInnings.wickets} ({firstInnings.overs} ov)
+      {firstInnings && (
+        <p className="relative mt-2 text-sm text-ink-400">
+          {firstInnings.battingTeam}{' '}
+          <span className="font-semibold text-ink-300 tabular-nums">
+            {firstInnings.runs}/{firstInnings.wickets} ({firstInnings.overs} ov)
           </span>
-        )}
-      </p>
+        </p>
+      )}
 
-      <StatusLine result={result} score={score} inningsNumber={inningsNumber} inningsOver={inningsOver} match={match} bowlingTeam={bowlingTeam} battingTeam={battingTeam} />
+      {chase && (
+        <dl aria-label="The chase" className="relative mt-4 grid grid-cols-4 divide-x divide-ink-700 rounded-2xl border border-ink-700 bg-ink-950/50 py-2.5">
+          {[
+            ['Target', score.target],
+            ['Need', chase.needed],
+            ['Balls left', chase.ballsLeft],
+            ['Req. rate', chase.requiredRate],
+          ].map(([label, value]) => (
+            <div key={label} className="px-1 text-center">
+              <dt className="text-[10px] font-semibold uppercase tracking-wider text-ink-400 sm:text-[11px]">{label}</dt>
+              <dd className={`font-display text-xl font-bold tabular-nums sm:text-2xl ${label === 'Need' ? 'text-neon-400' : ''}`}>{value}</dd>
+            </div>
+          ))}
+        </dl>
+      )}
+
+      <StatusLine result={result} score={score} inningsNumber={inningsNumber} inningsOver={inningsOver} bowlingTeam={bowlingTeam} />
 
       <MomentBurst ball={momentBall} />
     </section>
   );
 }
 
-function StatusLine({ result, score, inningsNumber, inningsOver, match, bowlingTeam, battingTeam }) {
+function chaseFigures(score, oversPerInnings) {
+  const needed = Math.max(0, score.target - score.runs);
+  const ballsLeft = Math.max(0, oversPerInnings * 6 - score.legalBalls);
+  const requiredRate = ballsLeft > 0 ? ((needed * 6) / ballsLeft).toFixed(2) : '–';
+  return { needed, ballsLeft, requiredRate };
+}
+
+// The result, or the innings break: the moments the chase figures do not cover.
+function StatusLine({ result, score, inningsNumber, inningsOver, bowlingTeam }) {
   let text = null;
-  if (result) {
-    text = result.summary;
-  } else if (inningsNumber === 1 && inningsOver && score) {
-    text = `Innings break: ${bowlingTeam} need ${score.runs + 1} to win`;
-  } else if (inningsNumber === 2 && inningsOver) {
-    text = 'Game over, confirming the result…'; // shown until the refreshed scoreboard arrives
-  } else if (inningsNumber === 2 && score?.target) {
-    const needed = score.target - score.runs;
-    const ballsLeft = match.oversPerInnings * 6 - score.legalBalls;
-    const requiredRate = ballsLeft > 0 ? ((needed * 6) / ballsLeft).toFixed(2) : '–';
-    text = `${battingTeam} need ${plural(needed, 'run')} from ${plural(ballsLeft, 'ball')} · required rate ${requiredRate}`;
-  }
+  if (result) text = result.summary;
+  else if (inningsNumber === 1 && inningsOver && score) text = `Innings break: ${bowlingTeam} need ${score.runs + 1} to win`;
+  else if (inningsNumber === 2 && inningsOver) text = 'Game over, confirming the result…'; // until the refreshed scoreboard arrives
   if (!text) return null;
 
   return (

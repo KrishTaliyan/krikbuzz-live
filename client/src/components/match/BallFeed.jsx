@@ -55,7 +55,7 @@ export default function BallFeed({ balls, commentary = {} }) {
                       initial={{ opacity: 0 }}
                       animate={{ opacity: 1 }}
                       transition={{ duration: 0.4 }}
-                      className="mt-1 text-sm text-ink-300"
+                      className={`mt-1.5 text-sm leading-relaxed ${line.source === 'ai' ? 'border-l-2 border-neon-400/35 pl-2.5 text-ink-300' : 'text-ink-400'}`}
                     >
                       {line.source === 'ai' && (
                         <span

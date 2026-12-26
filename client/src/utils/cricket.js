@@ -15,14 +15,14 @@ export function ballKind(ball) {
   return 'run';
 }
 
-// Short label for a ball chip: "W", "4", "6", "•", "wd", "1nb", "lb"…
+// Short label for a ball chip: "W", "0", "4", "6", "wd", "1nb", "2lb"…
 export function ballChipLabel(ball) {
   if (ball.wicket) return 'W';
   if (ball.extraType === 'wide') return ball.extras > 1 ? `${ball.extras}wd` : 'wd';
   if (ball.extraType === 'noball') return ball.runs > 0 ? `${ball.runs}nb` : 'nb';
   if (ball.extraType === 'bye') return `${ball.extras}b`;
   if (ball.extraType === 'legbye') return `${ball.extras}lb`;
-  return ball.runs === 0 ? '•' : String(ball.runs);
+  return String(ball.runs);
 }
 
 const WICKET_TEXT = {
