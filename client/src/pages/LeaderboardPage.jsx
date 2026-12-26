@@ -12,7 +12,7 @@ export default function LeaderboardPage() {
       <title>Leaderboard · Krikbuzz Live</title>
       <MatchStrip matchId={matchId} live={live} latestBall={latestBall} />
       <h1 className="pt-2 font-display text-3xl font-bold uppercase sm:text-4xl">Leaderboard</h1>
-      <LeaderboardPanel board={predictions.board} onRetry={predictions.retryBoard} />
+      <LeaderboardPanel board={predictions.board} onRetry={predictions.retryBoard} matchId={matchId} />
     </div>
   );
 }
