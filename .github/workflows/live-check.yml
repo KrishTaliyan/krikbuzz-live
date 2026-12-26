@@ -1,0 +1,52 @@
+# The challenge's realtime test against the LIVE backend, from a GitHub datacenter instead of a home
+# connection: 50 fans must get every ball in order within 1 s of each other, then 10 drop off and
+# must catch up exactly. Run it from the Actions tab ("Run workflow"); it also runs when this file
+# changes. Each result line is shown as an annotation on the run.
+name: Live check
+
+on:
+  workflow_dispatch:
+    inputs:
+      clients:
+        description: Fans to connect
+        default: '50'
+      url:
+        description: Backend WebSocket URL
+        default: wss://krikbuzz-live-09ic.onrender.com
+  push:
+    branches: [main]
+    paths: [.github/workflows/live-check.yml]
+
+concurrency:
+  group: live-check
+  cancel-in-progress: false
+
+jobs:
+  realtime:
+    name: Live realtime test
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: server
+    env:
+      URL: ${{ inputs.url || 'wss://krikbuzz-live-09ic.onrender.com' }}
+      CLIENTS: ${{ inputs.clients || '50' }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: server/package-lock.json
+      - run: npm ci
+      - name: Wake the server
+        run: curl -s --retry 6 --retry-delay 10 --retry-all-errors --max-time 60 "${URL/wss:/https:}/api/health"
+      - name: 50 fans on the live link
+        run: |
+          set -o pipefail
+          npm run loadtest -- --url "$URL" --clients "$CLIENTS" --balls 10 2>&1 | tee result.txt
+      - name: Show the results on the run
+        if: always()
+        run: |
+          grep -E '✓|✗|server →|spread|gap|  - ' result.txt | while IFS= read -r line; do echo "::notice title=Live check::$line"; done
