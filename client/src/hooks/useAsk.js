@@ -2,9 +2,9 @@ import { useCallback, useRef, useState } from 'react';
 import { apiRequest } from '../services/api.js';
 import { useAuth } from './useAuth.js';
 
-const MAX_KEPT = 2;
+const MAX_KEPT = 12;
 
-// "Ask the match": sends a question and keeps the last few answers, newest first.
+// "Ask the match": sends a question and keeps the conversation (the last few answers), newest first.
 // Works logged out too (the server gives logged-in fans their own quota).
 // Each entry: { id, question, status: 'pending' | 'answered' | 'failed', answer, answerable,
 // facts, asOf, error }.
