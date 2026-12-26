@@ -1,6 +1,7 @@
 import { useMemo } from 'react';
-import { Outlet, useParams } from 'react-router';
+import { Outlet, useLocation, useParams } from 'react-router';
 import Button from '../components/Button.jsx';
+import PageFade from '../components/PageFade.jsx';
 import Spinner from '../components/Spinner.jsx';
 import CatchUpToast from '../components/match/CatchUpToast.jsx';
 import WinCelebration from '../components/match/WinCelebration.jsx';
@@ -16,6 +17,7 @@ import { nextOverToPredict } from '../utils/predictions.js';
 // of reconnecting and reloading on every tap. The pages read it all with useMatch().
 export default function MatchLayout() {
   const { matchId } = useParams();
+  const { pathname } = useLocation();
   const live = useLiveMatch(matchId);
   const predictions = usePredictions(matchId, { leaderboardUpdate: live.leaderboardUpdate, connection: live.connection });
   const chat = useChat(matchId, { chatLive: live.chatLive, connection: live.connection });
@@ -58,7 +60,10 @@ export default function MatchLayout() {
 
   return (
     <>
-      <Outlet context={{ matchId, live, latestBall, momentBall, nextOver, predictions, chat, ask }} />
+      {/* Only the page fades in; the state above it (connection, chat, Ask) is kept. */}
+      <PageFade key={pathname}>
+        <Outlet context={{ matchId, live, latestBall, momentBall, nextOver, predictions, chat, ask }} />
+      </PageFade>
       {/* Screen readers hear wickets, boundaries and innings changes, not every single ball. */}
       <p className="sr-only" aria-live="polite">
         {announcement}

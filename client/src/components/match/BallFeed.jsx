@@ -1,4 +1,4 @@
-import { AnimatePresence, motion } from 'framer-motion';
+import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import { ballKind, describeBall, overBall } from '../../utils/cricket.js';
 import BallChip from './BallChip.jsx';
 
@@ -10,6 +10,7 @@ const FEED_LENGTH = 36;
 // written by the AI carry an "AI" tag; fallback lines written by the server from the ball data
 // (when the AI was not available) do not.
 export default function BallFeed({ balls, commentary = {} }) {
+  const still = useReducedMotion(); // reduced motion: fade only, never move or scale
   const recent = balls.slice(-FEED_LENGTH).reverse();
 
   if (recent.length === 0) {
@@ -28,7 +29,7 @@ export default function BallFeed({ balls, commentary = {} }) {
               key={ball.seq}
               data-seq={ball.seq}
               layout
-              initial={{ opacity: 0, y: -12 }}
+              initial={{ opacity: 0, y: still ? 0 : -12 }}
               animate={{ opacity: 1, y: 0 }}
               transition={{ duration: 0.3 }}
             >

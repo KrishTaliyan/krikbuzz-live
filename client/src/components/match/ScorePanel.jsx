@@ -1,4 +1,4 @@
-import { AnimatePresence, motion } from 'framer-motion';
+import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import { endsInnings, ordinalInnings } from '../../utils/cricket.js';
 import { teamStyle } from '../../utils/teams.js';
 import ConnectionBadge from './ConnectionBadge.jsx';
@@ -8,6 +8,7 @@ import MomentBurst from './MomentBurst.jsx';
 // the chase. Everything shown comes from the latest ball's scoreAfter snapshot, plus the result
 // from the server's scoreboard once the game is over.
 export default function ScorePanel({ match, latestBall, scoreboard, connection, watching, momentBall }) {
+  const still = useReducedMotion(); // reduced motion: fade only, never move or scale
   const score = latestBall?.scoreAfter;
   const battingTeam = latestBall?.battingTeam ?? scoreboard.innings[0].battingTeam;
   const bowlingTeam = latestBall?.bowlingTeam ?? scoreboard.innings[0].bowlingTeam;
@@ -53,9 +54,9 @@ export default function ScorePanel({ match, latestBall, scoreboard, connection, 
           <AnimatePresence mode="popLayout" initial={false}>
             <motion.span
               key={`${score?.runs ?? 0}-${score?.wickets ?? 0}`}
-              initial={{ y: 16, opacity: 0 }}
+              initial={{ y: still ? 0 : 16, opacity: 0 }}
               animate={{ y: 0, opacity: 1 }}
-              exit={{ y: -16, opacity: 0 }}
+              exit={{ y: still ? 0 : -16, opacity: 0 }}
               transition={{ duration: 0.25 }}
               className="font-display text-7xl font-bold leading-none tabular-nums sm:text-8xl"
             >

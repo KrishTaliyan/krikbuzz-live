@@ -1,6 +1,7 @@
 import { House, MessagesSquare, Radio, Target, Trophy } from 'lucide-react';
-import { Link, NavLink, Outlet } from 'react-router';
+import { Link, NavLink, Outlet, useLocation } from 'react-router';
 import Logo from '../components/Logo.jsx';
+import PageFade from '../components/PageFade.jsx';
 import { useAuth } from '../hooks/useAuth.js';
 
 // The app has one always-live demo match, so the match pages link straight to it.
@@ -61,6 +62,12 @@ function AccountLink() {
 }
 
 export default function AppLayout() {
+  // Each section of the app fades in when the fan arrives. All match pages count as one section:
+  // the key must not change between them, or the match layout (and its live connection) would be
+  // rebuilt on every tap. The match layout animates its own pages.
+  const { pathname } = useLocation();
+  const section = pathname.split('/')[1];
+
   return (
     // On phones and tablets the bottom bar is fixed, so the page leaves room for it at the end.
     <div className="flex min-h-dvh flex-col pb-[calc(4rem+env(safe-area-inset-bottom))] lg:pb-0">
@@ -94,7 +101,9 @@ export default function AppLayout() {
       </header>
 
       <main id="main-content" className="mx-auto w-full max-w-6xl flex-1 px-4 py-5 sm:py-8">
-        <Outlet />
+        <PageFade key={section}>
+          <Outlet />
+        </PageFade>
       </main>
 
       <footer className="border-t border-ink-700/60 py-6 text-center text-xs text-ink-400">

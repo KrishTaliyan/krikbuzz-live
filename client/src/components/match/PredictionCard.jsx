@@ -1,4 +1,4 @@
-import { motion } from 'framer-motion';
+import { motion, useReducedMotion } from 'framer-motion';
 import { CheckCircle2, Clock, Lock } from 'lucide-react';
 import { useEffect, useId, useState } from 'react';
 import { Link, useLocation } from 'react-router';
@@ -17,6 +17,7 @@ const POINTS_STYLE = {
 // The server decides whether the over is still open and scores it after the over; this card
 // only shows what the server says.
 export default function PredictionCard({ target, latestBall, predictions, record, submit, submitting, submitError, clearSubmitError }) {
+  const still = useReducedMotion(); // reduced motion: fade only, never move or scale
   const { user, isRestoring } = useAuth();
   const location = useLocation();
   const radioName = useId();
@@ -133,7 +134,7 @@ export default function PredictionCard({ target, latestBall, predictions, record
           <div role="status">
             {user && current && (
               <motion.p
-                initial={{ opacity: 0, y: 6 }}
+                initial={{ opacity: 0, y: still ? 0 : 6 }}
                 animate={{ opacity: 1, y: 0 }}
                 className="mt-3 flex items-start gap-2.5 rounded-xl border border-neon-400/30 bg-neon-400/5 px-3.5 py-3 text-sm"
               >

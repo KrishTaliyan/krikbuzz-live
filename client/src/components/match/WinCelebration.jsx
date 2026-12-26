@@ -24,9 +24,9 @@ export default function WinCelebration({ celebration, onDone }) {
         <motion.div
           key={celebration.key}
           role="status"
-          initial={{ opacity: 0, y: -24, scale: reduceMotion ? 1 : 0.8 }}
+          initial={{ opacity: 0, y: reduceMotion ? 0 : -24, scale: reduceMotion ? 1 : 0.8 }}
           animate={{ opacity: 1, y: 0, scale: 1 }}
-          exit={{ opacity: 0, y: -16 }}
+          exit={{ opacity: 0, y: reduceMotion ? 0 : -16 }}
           transition={{ type: 'spring', stiffness: 380, damping: 22 }}
           className="pointer-events-none fixed inset-x-0 top-20 z-50 flex justify-center px-4"
         >

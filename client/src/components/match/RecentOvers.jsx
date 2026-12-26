@@ -1,4 +1,4 @@
-import { AnimatePresence, motion } from 'framer-motion';
+import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import { plural } from '../../utils/cricket.js';
 import BallChip from './BallChip.jsx';
 
@@ -13,6 +13,7 @@ const overTotals = (balls) => ({
 // is listed only when every ball of it is on screen: a fan who just opened the page has only the
 // last few balls, and a partly loaded over would show a wrong total.
 export default function RecentOvers({ balls, latestBall }) {
+  const still = useReducedMotion(); // reduced motion: fade only, never move or scale
   if (!latestBall) return null;
   const inInnings = balls.filter((ball) => ball.game === latestBall.game && ball.innings === latestBall.innings);
   const byOver = new Map();
@@ -38,7 +39,7 @@ export default function RecentOvers({ balls, latestBall }) {
           {current.map((ball) => (
             <motion.li
               key={ball.seq}
-              initial={{ scale: 0.4, opacity: 0 }}
+              initial={{ scale: still ? 1 : 0.4, opacity: 0 }}
               animate={{ scale: 1, opacity: 1 }}
               transition={{ type: 'spring', stiffness: 500, damping: 25 }}
             >
