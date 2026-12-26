@@ -239,7 +239,7 @@ drained). Breaking the dedupe, the buffering or the register-first order each ma
 
 ### On the fan's device
 
-`client/src/hooks/useLiveMatch.js` runs the live match screen:
+`client/src/hooks/useLiveMatch.js` runs the live connection. It is opened once by `layouts/MatchLayout.jsx`, which wraps every page of the match (live score, predictions, leaderboard, fan zone), so moving between those pages keeps the same connection and loses no balls:
 
 1. **Load over HTTP.** `GET /api/matches/:id` returns the match, the full scoreboard and the last 12
    balls. The newest ball's `seq` becomes `lastSeq`.
@@ -388,7 +388,7 @@ does not carry a game number: the demo match loops, so the server attaches the g
 from the latest ball with the same rule as the server (`utils/predictions.js` mirrors
 `nextPredictableOver`). The server's check is the one that counts: if a pick is refused, the card
 shows the server's message and reloads the fan's predictions. Points shown on screen always come
-from the server. When a `leaderboard` message arrives, the card and the Leaderboard tab update at
+from the server. When a `leaderboard` message arrives, the card and the leaderboard page update at
 once; each signed-in fan then fetches their own points and rank after a random delay of up to 2 s,
 so thousands of fans do not all call the server in the same instant.
 

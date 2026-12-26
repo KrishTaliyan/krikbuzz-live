@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState } from 'react';
-import { useAsk } from '../../hooks/useAsk.js';
 import { useNow } from '../../hooks/useNow.js';
 import Button from '../Button.jsx';
 import Spinner from '../Spinner.jsx';
@@ -57,8 +56,8 @@ function useVoiceInput(onQuestion) {
 }
 
 // "Ask the match": questions answered only from this match's data, with the facts behind each answer.
-export default function AskPanel({ matchId }) {
-  const { entries, pending, retryAt, ask } = useAsk(matchId);
+// `ask` is useAsk() from the match layout, so the conversation stays when the fan changes page.
+export default function AskPanel({ ask: { entries, pending, retryAt, ask } }) {
   const [question, setQuestion] = useState('');
   const now = useNow(retryAt);
   const waitSeconds = retryAt ? Math.max(0, Math.ceil((retryAt - now) / 1000)) : 0;

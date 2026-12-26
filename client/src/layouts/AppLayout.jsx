@@ -1,15 +1,23 @@
+import { House, MessagesSquare, Radio, Target, Trophy } from 'lucide-react';
 import { Link, NavLink, Outlet } from 'react-router';
 import Logo from '../components/Logo.jsx';
 import { useAuth } from '../hooks/useAuth.js';
 
-// Navigation only lists pages that actually exist. Entries are added as features ship.
-// The logo already links home, so on narrow phones the separate Home link is hidden to save space.
+// The app has one always-live demo match, so the match pages link straight to it.
+const MATCH = '/match/demo';
+
+// Navigation only lists pages that actually exist. Laptops get them in the header; phones and
+// tablets get the same pages in a bottom bar, where a thumb can reach them. The profile is the
+// avatar in the header on every screen.
 const NAV_ITEMS = [
-  { to: '/', label: 'Home', end: true, hideOnMobile: true },
-  { to: '/match/demo', label: 'Live Match' },
+  { to: '/', label: 'Home', icon: House, end: true },
+  { to: MATCH, label: 'Live Match', shortLabel: 'Live', icon: Radio, end: true },
+  { to: `${MATCH}/predict`, label: 'Predictions', shortLabel: 'Predict', icon: Target },
+  { to: `${MATCH}/leaderboard`, label: 'Leaderboard', shortLabel: 'Ranks', icon: Trophy },
+  { to: `${MATCH}/fans`, label: 'Fan Zone', shortLabel: 'Fans', icon: MessagesSquare },
 ];
 
-function navLinkClass({ isActive }) {
+function headerLinkClass({ isActive }) {
   return [
     'whitespace-nowrap rounded-lg px-3 py-2 text-sm font-medium transition-colors',
     isActive ? 'bg-ink-800 text-neon-400' : 'text-ink-300 hover:text-white',
@@ -38,7 +46,7 @@ function AccountLink() {
       to="/profile"
       aria-label={`Your profile (${user.name})`}
       className={({ isActive }) =>
-        `flex items-center gap-2 rounded-lg py-1 pl-1 pr-3 text-sm font-medium ${isActive ? 'bg-ink-800 text-neon-400' : 'text-ink-300 hover:text-white'}`
+        `flex items-center gap-2 rounded-lg py-1 pl-1 pr-1 text-sm font-medium sm:pr-3 ${isActive ? 'bg-ink-800 text-neon-400' : 'text-ink-300 hover:text-white'}`
       }
     >
       <span
@@ -54,7 +62,8 @@ function AccountLink() {
 
 export default function AppLayout() {
   return (
-    <div className="flex min-h-dvh flex-col">
+    // On phones and tablets the bottom bar is fixed, so the page leaves room for it at the end.
+    <div className="flex min-h-dvh flex-col pb-[calc(4rem+env(safe-area-inset-bottom))] lg:pb-0">
       {/* Lets keyboard users jump past the header straight to the page content */}
       <a
         href="#main-content"
@@ -64,15 +73,15 @@ export default function AppLayout() {
       </a>
 
       <header className="sticky top-0 z-40 border-b border-ink-700/60 bg-ink-950/85 backdrop-blur">
-        <div className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-4 px-4">
+        <div className="mx-auto flex h-14 max-w-6xl items-center justify-between gap-4 px-4 lg:h-16">
           <Logo />
           <div className="flex items-center gap-2">
-            <nav aria-label="Main">
+            <nav aria-label="Main" className="hidden lg:block">
               <ul className="flex items-center gap-1">
                 {NAV_ITEMS.map((item) => (
-                  <li key={item.to} className={item.hideOnMobile ? 'hidden sm:block' : undefined}>
+                  <li key={item.to}>
                     {/* NavLink sets aria-current="page" on the active link automatically */}
-                    <NavLink to={item.to} end={item.end} className={navLinkClass}>
+                    <NavLink to={item.to} end={item.end} className={headerLinkClass}>
                       {item.label}
                     </NavLink>
                   </li>
@@ -84,13 +93,44 @@ export default function AppLayout() {
         </div>
       </header>
 
-      <main id="main-content" className="mx-auto w-full max-w-6xl flex-1 px-4 py-8">
+      <main id="main-content" className="mx-auto w-full max-w-6xl flex-1 px-4 py-5 sm:py-8">
         <Outlet />
       </main>
 
       <footer className="border-t border-ink-700/60 py-6 text-center text-xs text-ink-400">
         Krikbuzz Live · demo match data is simulated
       </footer>
+
+      <nav
+        aria-label="Main"
+        className="fixed inset-x-0 bottom-0 z-40 border-t border-ink-700/80 bg-ink-950/95 pb-[env(safe-area-inset-bottom)] backdrop-blur lg:hidden"
+      >
+        <ul className="mx-auto grid h-16 max-w-xl grid-cols-5">
+          {NAV_ITEMS.map(({ to, label, shortLabel, icon: Icon, end }) => (
+            <li key={to}>
+              <NavLink
+                to={to}
+                end={end}
+                aria-label={label}
+                className={({ isActive }) =>
+                  `flex h-full flex-col items-center justify-center gap-1 text-[11px] font-semibold transition-colors ${
+                    isActive ? 'text-neon-400' : 'text-ink-400 hover:text-white'
+                  }`
+                }
+              >
+                {({ isActive }) => (
+                  <>
+                    <span className={`grid h-7 w-12 place-items-center rounded-full transition-colors ${isActive ? 'bg-neon-400/15' : ''}`}>
+                      <Icon aria-hidden="true" className="size-5" />
+                    </span>
+                    <span aria-hidden="true">{shortLabel ?? label}</span>
+                  </>
+                )}
+              </NavLink>
+            </li>
+          ))}
+        </ul>
+      </nav>
     </div>
   );
 }

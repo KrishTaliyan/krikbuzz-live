@@ -82,7 +82,7 @@ export default function ProfilePage() {
             {record.record.predictions === 0 && (
               <p className="mt-3 text-sm text-ink-300">
                 No scored predictions yet.{' '}
-                <Link to="/match/demo" className="font-semibold text-neon-400 hover:text-neon-300">
+                <Link to="/match/demo/predict" className="font-semibold text-neon-400 hover:text-neon-300">
                   Predict the next over
                 </Link>
               </p>
