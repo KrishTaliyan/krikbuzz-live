@@ -81,6 +81,7 @@ function Row({ entry, isMe }) {
       <th scope="row" className="py-1.5 text-left font-semibold">
         {entry.name}
         {isMe && <span className="ml-2 rounded-md bg-neon-400/15 px-1.5 py-0.5 text-[11px] font-semibold text-neon-400">You</span>}
+        {entry.level && <span className="block text-[11px] font-normal text-ink-400">{entry.level.name}</span>}
       </th>
       <td className="py-1.5 text-right">{entry.exact}</td>
       <td className="hidden py-1.5 text-right sm:table-cell">{entry.predictions}</td>

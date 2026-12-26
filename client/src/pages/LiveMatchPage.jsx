@@ -15,6 +15,7 @@ import ScorecardPanel from '../components/match/ScorecardPanel.jsx';
 import ScorePanel from '../components/match/ScorePanel.jsx';
 import ThisOver from '../components/match/ThisOver.jsx';
 import WicketAlerts from '../components/match/WicketAlerts.jsx';
+import WinCelebration from '../components/match/WinCelebration.jsx';
 import { useChat } from '../hooks/useChat.js';
 import { useLiveMatch } from '../hooks/useLiveMatch.js';
 import { usePredictions } from '../hooks/usePredictions.js';
@@ -96,6 +97,7 @@ export default function LiveMatchPage() {
             target={nextOver}
             latestBall={latestBall}
             predictions={predictions.predictions}
+            record={predictions.record}
             submit={predictions.submit}
             submitting={predictions.submitting}
             submitError={predictions.submitError}
@@ -127,6 +129,7 @@ export default function LiveMatchPage() {
         {announcement}
       </p>
       <CatchUpToast catchUp={live.catchUp} />
+      <WinCelebration celebration={predictions.celebration} onDone={predictions.dismissCelebration} />
     </div>
   );
 }

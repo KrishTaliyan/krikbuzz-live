@@ -3,6 +3,7 @@ import { Link, useLocation } from 'react-router';
 import { useAuth } from '../../hooks/useAuth.js';
 import { plural } from '../../utils/cricket.js';
 import { BUCKETS, bucketLabel, isSameOver, legalBallsBeforeOver } from '../../utils/predictions.js';
+import { LevelBar, StreakFlame } from '../rewards.jsx';
 
 const POINTS_STYLE = {
   10: 'text-neon-400',
@@ -12,7 +13,7 @@ const POINTS_STYLE = {
 
 // "Predict the next over": three buckets, one tap to lock in. The server decides whether the
 // over is still open and scores it after the over; this card only shows what the server says.
-export default function PredictionCard({ target, latestBall, predictions, submit, submitting, submitError, clearSubmitError }) {
+export default function PredictionCard({ target, latestBall, predictions, record, submit, submitting, submitError, clearSubmitError }) {
   const { user, isRestoring } = useAuth();
   const location = useLocation();
 
@@ -34,6 +35,8 @@ export default function PredictionCard({ target, latestBall, predictions, submit
         </h2>
         {target && <p className="text-xs text-ink-400">{lockHint(ballsLeft)}</p>}
       </div>
+
+      {user && record && <RewardsStrip record={record} />}
 
       {!target && (
         <p className="mt-3 text-sm text-ink-300">This is the last over of the game. Predictions open again as soon as the next game starts.</p>
@@ -93,6 +96,22 @@ export default function PredictionCard({ target, latestBall, predictions, submit
 
       {user && lastResult && <LastResult prediction={lastResult} />}
     </section>
+  );
+}
+
+// Level, progress to the next one, streak and points, from the server's record.
+function RewardsStrip({ record }) {
+  return (
+    <div className="mt-3 flex items-center gap-3 rounded-2xl bg-ink-900/70 px-3 py-2">
+      <div className="min-w-0 flex-1">
+        <p className="flex items-baseline justify-between gap-2 text-xs">
+          <span className="font-semibold text-white">{record.level.name}</span>
+          <span className="font-display text-base font-bold text-neon-400 tabular-nums">{record.points} pts</span>
+        </p>
+        <LevelBar record={record} className="mt-1" />
+      </div>
+      <StreakFlame streak={record.streak} />
+    </div>
   );
 }
 

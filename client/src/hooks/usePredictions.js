@@ -5,6 +5,18 @@ import { useAuth } from './useAuth.js';
 const LEADERBOARD_SIZE = 10;
 const REFRESH_SPREAD_MS = 2000;
 
+// What to celebrate between two loads of the fan's predictions: picks that were pending and are
+// now scored with points, badges newly earned, a new level. Null when there is nothing new.
+function findCelebration(before, after) {
+  const wasPending = new Set(before.predictions.filter((p) => p.status === 'pending').map((p) => p.id));
+  const wins = after.predictions.filter((p) => p.status === 'scored' && p.points > 0 && wasPending.has(p.id));
+  const earnedBefore = new Set((before.record?.badges ?? []).filter((b) => b.earned).map((b) => b.id));
+  const newBadges = before.record ? (after.record?.badges ?? []).filter((b) => b.earned && !earnedBefore.has(b.id)) : [];
+  const levelUp = before.record && after.record && after.record.level.id !== before.record.level.id ? after.record.level : null;
+  if (wins.length === 0 && newBadges.length === 0 && !levelUp) return null;
+  return { key: Date.now(), points: wins.reduce((sum, p) => sum + p.points, 0), wins, newBadges, levelUp };
+}
+
 // The fan's predictions and the leaderboard for one match.
 // Points are never worked out here: they come from the server, which scores every prediction
 // from the stored balls. `leaderboardUpdate` is the message the server pushes over the
@@ -12,7 +24,10 @@ const REFRESH_SPREAD_MS = 2000;
 export function usePredictions(matchId, { leaderboardUpdate, connection }) {
   const { token } = useAuth();
   const [board, setBoard] = useState({ status: 'loading', data: null, error: null });
-  const [mine, setMine] = useState({ status: token ? 'loading' : 'idle', predictions: [] });
+  const [mine, setMine] = useState({ status: token ? 'loading' : 'idle', predictions: [], record: null });
+  const [celebration, setCelebration] = useState(null);
+  // The last predictions and record loaded from the server, to spot what changed.
+  const lastLoaded = useRef(null);
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState(null);
 
@@ -33,12 +48,17 @@ export function usePredictions(matchId, { leaderboardUpdate, connection }) {
   const loadMine = useCallback(
     async (signal) => {
       if (!token) {
-        setMine({ status: 'idle', predictions: [] });
+        lastLoaded.current = null;
+        setMine({ status: 'idle', predictions: [], record: null });
         return;
       }
       try {
         const data = await apiRequest(`/api/matches/${matchId}/predictions`, { token, signal });
-        setMine({ status: 'ready', predictions: data.predictions });
+        const before = lastLoaded.current;
+        lastLoaded.current = { predictions: data.predictions, record: data.record ?? null };
+        const news = before ? findCelebration(before, lastLoaded.current) : null;
+        if (news) setCelebration(news);
+        setMine({ status: 'ready', predictions: data.predictions, record: data.record ?? null });
       } catch (error) {
         if (error.name === 'AbortError') return;
         setMine((current) => ({ ...current, status: current.predictions.length > 0 ? 'ready' : 'error' }));
@@ -49,6 +69,7 @@ export function usePredictions(matchId, { leaderboardUpdate, connection }) {
 
   // First load, and again whenever the fan logs in or out.
   useEffect(() => {
+    lastLoaded.current = null; // the first load never celebrates old results
     const controller = new AbortController();
     loadBoard(controller.signal);
     loadMine(controller.signal);
@@ -98,7 +119,10 @@ export function usePredictions(matchId, { leaderboardUpdate, connection }) {
           token,
           body: { innings: target.innings, over: target.over, bucket },
         });
-        setMine((current) => ({ status: 'ready', predictions: [prediction, ...current.predictions] }));
+        setMine((current) => ({ ...current, status: 'ready', predictions: [prediction, ...current.predictions] }));
+        if (lastLoaded.current) {
+          lastLoaded.current = { ...lastLoaded.current, predictions: [prediction, ...lastLoaded.current.predictions] };
+        }
       } catch (error) {
         setSubmitError(error);
         if (error.status === 409) loadMine(); // e.g. already predicted from another tab: show that pick
@@ -110,11 +134,15 @@ export function usePredictions(matchId, { leaderboardUpdate, connection }) {
   );
 
   const clearSubmitError = useCallback(() => setSubmitError(null), []);
+  const dismissCelebration = useCallback(() => setCelebration(null), []);
 
   return {
     board,
     predictions: mine.predictions,
     predictionsStatus: mine.status,
+    record: mine.record,
+    celebration,
+    dismissCelebration,
     submit,
     submitting,
     submitError,

@@ -336,8 +336,15 @@ sequenceDiagram
 `npm run loadtest` (in `server/`) mirrors the challenge's test: 50 fans connect, every fan must get
 every ball in order, then 10 fans drop off, miss balls and must catch up exactly. Locally:
 server → fan p95 **13 ms**, fan-out spread max **9 ms**, max gap between balls **2.5 s**, all
-reconnecting fans caught up with no gaps or duplicates. The same script is run against the
-deployed backend with `--url wss://…`.
+reconnecting fans caught up with no gaps or duplicates.
+
+Against the **live** backend, the same test runs from a GitHub datacenter (the manual "Live check"
+workflow, `.github/workflows/live-check.yml`). On 26 Dec: 50 fans connected in 1.4 s, every fan got
+every ball in order, server → fan p50 **165 ms** (p95 180 ms, max 371 ms), fan-out spread max
+**206 ms**, and the 10 reconnecting fans caught up exactly. Run from a home connection in India the
+same day, opening 50 secure connections at once to Render's US servers took 18–79 s and stalled
+some fans for seconds, while 10 fans from there were fine (spread 376 ms) and the code locally gave
+a 9 ms spread. That is why the live check runs from a datacenter.
 
 A scripted headless-browser run of the live match screen switched the browser offline for 8 s while
 the match continued. On reconnect it showed "caught up on 3 missed balls", and the balls on screen
@@ -410,6 +417,16 @@ sharing a rank. Nothing the browser sends can change points (unknown fields such
 dropped by validation). After each settled over the top 10 is pushed to every fan over the
 WebSocket. Predictions are kept for 7 days (a TTL index deletes older ones), so the leaderboard
 covers the last week of play and storage stays bounded.
+
+**Levels, streaks and badges** (`server/src/services/rewards.service.js`) are worked out from the
+fan's stored, scored predictions in the order the overs were bowled, every time they are asked for:
+points decide the level (Rookie 0, Club player 25, State player 75, National player 200, Legend 500),
+the streak counts scoring picks in a row, and each badge is a rule on that record (e.g. Hat-trick: 3
+scoring picks in a row; Maiden reader: picked 0–5 for an over that went for 0). Nothing is stored
+for them and nothing comes from the browser, so a badge can't be claimed without the scored picks
+behind it. The app compares each reload of the fan's predictions with the previous one: a pick that
+was pending and is now scored with points, a new badge or a new level plays a short celebration
+(confetti is skipped for fans who ask for reduced motion).
 
 **At 100,000 fans** the first thing to slow down here is the leaderboard aggregation after every
 over, which reads every scored prediction. The fix is to keep running totals instead: the scorer

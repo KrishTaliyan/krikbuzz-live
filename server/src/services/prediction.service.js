@@ -3,6 +3,7 @@ import { BUCKETS, Prediction, toPredictionDto } from '../models/Prediction.js';
 import { User } from '../models/User.js';
 import { HttpError } from '../utils/HttpError.js';
 import { getMatchOrThrow } from './match.service.js';
+import { buildRecord, levelFor } from './rewards.service.js';
 import { BALLS_PER_OVER, inningsIsOver, isLegalDelivery } from './scoreboard.service.js';
 
 const MONGO_DUPLICATE_KEY = 11000;
@@ -117,17 +118,23 @@ export async function createPrediction(matchId, userId, { innings, over, bucket 
   }
 }
 
-// GET /api/matches/:id/predictions: the signed-in fan's own predictions, newest first,
-// plus the over the app should offer next.
+// GET /api/matches/:id/predictions: the signed-in fan's own predictions, newest first, the over
+// the app should offer next, and the fan's record (points, streak, level, badges) worked out from
+// every scored prediction, in the order the overs were bowled.
 export async function listMyPredictions(matchId, userId, { limit = 20 } = {}) {
   const match = getMatchOrThrow(matchId);
-  const [predictions, latestBall] = await Promise.all([
+  const [predictions, latestBall, scored] = await Promise.all([
     Prediction.find({ matchId: match.id, userId }).sort({ createdAt: -1 }).limit(limit).lean(),
     findLatestBall(match.id),
+    Prediction.find({ matchId: match.id, userId, status: 'scored' })
+      .sort({ game: 1, innings: 1, over: 1, createdAt: 1 })
+      .select('points bucket actualBucket actualRuns market call')
+      .lean(),
   ]);
   return {
     predictions: predictions.map(toPredictionDto),
     next: nextPredictableOver(latestBall, match.oversPerInnings),
+    record: buildRecord(scored),
   };
 }
 
@@ -212,6 +219,7 @@ export async function getLeaderboard(matchId, { limit = 20, userId = null } = {}
       predictions: row.predictions,
       exact: row.exact,
       close: row.close,
+      level: (({ id, name }) => ({ id, name }))(levelFor(row.points)),
     };
   });
 
