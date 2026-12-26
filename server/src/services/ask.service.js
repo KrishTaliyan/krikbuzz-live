@@ -8,8 +8,8 @@
 //      fills in the values. The AI never calculates and never writes a number itself.
 //
 // If the facts cannot answer the question, the AI says so and the fan gets a fixed refusal.
-// A draft that fails the checks is sent back once with the reason; if the second draft fails
-// too, the fan is told the answer could not be checked. Nothing unchecked is ever returned.
+// A draft that fails the checks is sent back with the reason, up to twice; if the third draft
+// fails too, the fan is told the answer could not be checked. Nothing unchecked is ever returned.
 
 import { Ball } from '../models/Ball.js';
 import { HttpError } from '../utils/HttpError.js';
@@ -23,7 +23,9 @@ import { buildScoreboard, createScoreboard } from './scoreboard.service.js';
 export const ASK_LIMIT_PER_USER = 6; // questions per fan per minute
 const ASK_LIMIT_ANONYMOUS = 10; // questions per minute shared by everyone not logged in
 const ANSWER_MAX_LENGTH = 400;
-const MAX_ATTEMPTS = 2;
+// The live model gets about one draft in four sent back (most often for using a fact twice), so
+// two retries bring "could not check" down from about one question in ten to about one in a hundred.
+const MAX_ATTEMPTS = 3;
 const CACHE_SIZE = 500;
 
 export const REFUSAL =
@@ -112,7 +114,10 @@ export function checkAnswer(draft, sheet) {
     if (repeatedName) return { ok: false, reason: `it wrote "${repeatedName}" itself, but {${fact.id}} already starts with that name` };
   }
 
-  const text = draft.replace(/\{([^}]*)\}/g, (_, inside) => byId.get(inside.trim()).value);
+  const text = draft
+    .replace(/\{([^}]*)\}/g, (_, inside) => byId.get(inside.trim()).value)
+    // "In the {F30}" when F30 starts with "the 19th over" would read "In the the 19th over".
+    .replace(/\b(the|a|an)\s+\1\b/gi, '$1');
   return { ok: true, text, used };
 }
 
