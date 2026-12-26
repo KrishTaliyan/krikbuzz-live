@@ -14,9 +14,6 @@ export default function FanZonePage() {
       <h1 className="pt-2 font-display text-3xl font-bold uppercase sm:text-4xl">Fan Zone</h1>
       <div className="grid grid-cols-[minmax(0,1fr)] gap-4 lg:grid-cols-[minmax(0,1fr)_24rem] lg:items-start">
         <section aria-labelledby="chat-heading" className="min-w-0">
-          <h2 id="chat-heading" className="sr-only">
-            Fan chat
-          </h2>
           <ChatPanel chat={chat} connection={live.connection} watching={live.watching} />
         </section>
         <AskPanel ask={ask} />

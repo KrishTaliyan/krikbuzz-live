@@ -1,14 +1,18 @@
+import { MessagesSquare, SendHorizontal } from 'lucide-react';
 import { useLayoutEffect, useRef, useState } from 'react';
 import { Link, useLocation } from 'react-router';
 import { useAuth } from '../../hooks/useAuth.js';
 import { useNow } from '../../hooks/useNow.js';
+import Avatar from '../Avatar.jsx';
 import Button from '../Button.jsx';
 import Spinner from '../Spinner.jsx';
+import ConnectionBadge from './ConnectionBadge.jsx';
 
 const MAX_LENGTH = 280;
 
 // Match chat: the latest messages (newest at the bottom) and, for logged-in fans, a message box.
-export default function ChatPanel({ chat }) {
+// `connection` and `watching` come from the live match connection that delivers the messages.
+export default function ChatPanel({ chat, connection, watching = null }) {
   const { user, isRestoring } = useAuth();
   const location = useLocation();
   const listRef = useRef(null);
@@ -33,6 +37,13 @@ export default function ChatPanel({ chat }) {
 
   return (
     <div className="rounded-3xl border border-ink-700 bg-ink-850/80">
+      <header className="flex flex-wrap items-center justify-between gap-2 border-b border-ink-700 px-4 py-3 sm:px-5">
+        <h2 id="chat-heading" className="flex items-center gap-2 font-display text-xl font-bold uppercase">
+          <MessagesSquare aria-hidden="true" className="size-5 text-neon-400" />
+          Fan chat
+        </h2>
+        {connection && <ConnectionBadge connection={connection} watching={watching} />}
+      </header>
       {chat.status === 'loading' && (
         <p role="status" className="flex items-center justify-center gap-3 py-10 text-ink-300">
           <Spinner className="size-5 text-neon-400" />
@@ -59,22 +70,39 @@ export default function ChatPanel({ chat }) {
             const list = event.currentTarget;
             stickToBottom.current = list.scrollHeight - list.scrollTop - list.clientHeight < 80;
           }}
-          className="h-80 space-y-3 overflow-y-auto p-4 sm:p-5"
+          className="h-96 space-y-4 overflow-y-auto p-4 sm:p-5 lg:h-[30rem]"
         >
           {chat.messages.length === 0 && (
             <li className="pt-24 text-center text-sm text-ink-400">No messages yet. Start the conversation!</li>
           )}
           {chat.messages.map((message) => {
             const mine = message.userId === user?.id;
+            const time = (
+              <time dateTime={message.createdAt} className="text-[11px] text-ink-400 tabular-nums">
+                {new Date(message.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+              </time>
+            );
+            if (mine) {
+              return (
+                <li key={message.id} className="flex flex-col items-end text-sm">
+                  <p className="flex items-baseline gap-2">
+                    {time}
+                    <span className="font-semibold text-neon-400">You</span>
+                  </p>
+                  <p className="mt-1 max-w-[85%] rounded-2xl rounded-tr-md bg-neon-400 px-3.5 py-2 break-words text-ink-950">{message.text}</p>
+                </li>
+              );
+            }
             return (
-              <li key={message.id} className="text-sm">
-                <p className="flex items-baseline gap-2">
-                  <span className={`font-semibold ${mine ? 'text-neon-400' : 'text-white'}`}>{mine ? 'You' : message.name}</span>
-                  <time dateTime={message.createdAt} className="text-[11px] text-ink-400 tabular-nums">
-                    {new Date(message.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-                  </time>
-                </p>
-                <p className="mt-0.5 break-words text-ink-300">{message.text}</p>
+              <li key={message.id} className="flex gap-2.5 text-sm">
+                <Avatar id={message.userId} name={message.name} size="sm" className="mt-0.5" />
+                <div className="min-w-0 max-w-[85%]">
+                  <p className="flex items-baseline gap-2">
+                    <span className="truncate font-semibold text-white">{message.name}</span>
+                    {time}
+                  </p>
+                  <p className="mt-1 w-fit max-w-full rounded-2xl rounded-tl-md bg-ink-800 px-3.5 py-2 break-words text-ink-300">{message.text}</p>
+                </div>
               </li>
             );
           })}
@@ -111,7 +139,8 @@ export default function ChatPanel({ chat }) {
                 aria-describedby="chat-help"
                 className="min-w-0 flex-1 rounded-xl border border-ink-600 bg-ink-900 px-4 py-3 text-sm text-white placeholder:text-ink-400 focus:border-neon-400 focus:outline-none"
               />
-              <Button type="submit" isLoading={chat.sending} disabled={!text.trim() || waitSeconds > 0} className="shrink-0">
+              <Button type="submit" isLoading={chat.sending} disabled={!text.trim() || waitSeconds > 0} className="shrink-0 px-4">
+                {!chat.sending && <SendHorizontal aria-hidden="true" className="size-4" />}
                 Send
               </Button>
             </div>
