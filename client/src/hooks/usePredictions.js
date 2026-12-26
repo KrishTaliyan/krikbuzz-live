@@ -109,15 +109,16 @@ export function usePredictions(matchId, { leaderboardUpdate, connection }) {
     }
   }, [connection, loadBoard, loadMine]);
 
+  // `pick`: { bucket } for the runs pick, { market: 'wicket', call } for the wicket pick.
   const submit = useCallback(
-    async (target, bucket) => {
+    async (target, pick) => {
       setSubmitting(true);
       setSubmitError(null);
       try {
         const { prediction } = await apiRequest(`/api/matches/${matchId}/predictions`, {
           method: 'POST',
           token,
-          body: { innings: target.innings, over: target.over, bucket },
+          body: { innings: target.innings, over: target.over, ...pick },
         });
         setMine((current) => ({ ...current, status: 'ready', predictions: [prediction, ...current.predictions] }));
         if (lastLoaded.current) {

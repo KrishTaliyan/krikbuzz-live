@@ -42,15 +42,21 @@ export default function WinCelebration({ celebration, onDone }) {
 
 function Card({ celebration }) {
   const { points, wins, newBadges, levelUp } = celebration;
-  const win = wins[0] ?? null;
-  const title = !win ? (levelUp ? 'Level up!' : 'Badge unlocked!') : win.points >= 10 ? 'Bullseye!' : win.points >= 5 ? 'Called it!' : 'Close call!';
+  // The title comes from the best pick; every scored pick gets its own line below it.
+  const best = [...wins].sort((a, b) => b.points - a.points)[0] ?? null;
+  let title = levelUp ? 'Level up!' : 'Badge unlocked!';
+  if (best) title = best.market === 'wicket' ? 'Called it!' : best.points >= 10 ? 'Bullseye!' : 'Close call!';
 
   return (
     <div className="relative min-w-72 rounded-3xl border border-neon-400/40 bg-ink-900/95 px-6 py-5 text-center shadow-2xl shadow-neon-400/20 backdrop-blur">
       {points > 0 && <p className="font-display text-6xl leading-none font-bold text-neon-400 tabular-nums">+{points}</p>}
       <p className="mt-1 font-display text-2xl font-bold uppercase">{title}</p>
-      {win && <p className="mt-1 text-sm text-ink-300">{describeWin(win)}</p>}
-      {wins.length > 1 && <p className="text-xs text-ink-400">and {plural(wins.length - 1, 'more pick')} scored</p>}
+      {wins.map((win) => (
+        <p key={win.id} className="mt-1 flex items-baseline justify-center gap-2 text-sm text-ink-300">
+          <span>{describeWin(win)}</span>
+          {wins.length > 1 && <span className="font-semibold text-neon-400 tabular-nums">+{win.points}</span>}
+        </p>
+      ))}
       {levelUp && (
         <p className="mt-3 rounded-xl bg-neon-400/10 px-3 py-1.5 text-sm font-semibold text-neon-300">
           New level: {levelUp.name}

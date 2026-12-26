@@ -35,6 +35,16 @@ export function legalBallsBeforeOver(latestBall, target) {
   return Math.max(0, target.over * 6 - latestBall.scoreAfter.legalBalls);
 }
 
+// The second pick for each over: will a wicket fall? The points are the server's (8 for a right
+// "yes", 2 for a right "no"); shown here only as a label.
+export const WICKET_CALLS = [
+  { id: 'yes', label: 'Yes', points: 8, spoken: 'Yes, a wicket will fall' },
+  { id: 'no', label: 'No', points: 2, spoken: 'No wicket' },
+];
+
+// Predictions made before the wicket pick existed have no market: they are runs picks.
+export const marketOf = (prediction) => prediction.market ?? 'runs';
+
 export function isSameOver(prediction, target) {
   return prediction.game === target.game && prediction.innings === target.innings && prediction.over === target.over;
 }

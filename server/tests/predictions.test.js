@@ -10,12 +10,14 @@ import {
   getLeaderboard,
   nextPredictableOver,
   pointsFor,
+  wicketPointsFor,
   predictionWindow,
   scorePendingPredictions,
 } from '../src/services/prediction.service.js';
 import { ballSettlesAnOver, PredictionScorer } from '../src/services/predictionScorer.js';
 import { DEMO_MATCH } from '../src/simulator/demoMatch.js';
 import { MatchSimulator } from '../src/simulator/matchSimulator.js';
+import { ensureIndexes } from '../src/config/database.js';
 import { clearTestDatabase, startTestDatabase, stopTestDatabase } from './helpers/testDatabase.js';
 import { createSeededRandom } from './helpers/seededRandom.js';
 
@@ -81,14 +83,32 @@ describe('prediction rules', () => {
     expect([0, 5, 6, 10, 11, 24].map(bucketForRuns)).toEqual(['0-5', '0-5', '6-10', '6-10', '11+', '11+']);
   });
 
-  it('gives 10 for the right bucket, 3 for a neighbouring one and 0 otherwise', () => {
-    for (const bucket of ['0-5', '6-10', '11+']) expect(pointsFor(bucket, bucket)).toBe(10);
-    expect(pointsFor('0-5', '6-10')).toBe(3);
-    expect(pointsFor('6-10', '0-5')).toBe(3);
-    expect(pointsFor('6-10', '11+')).toBe(3);
-    expect(pointsFor('11+', '6-10')).toBe(3);
-    expect(pointsFor('0-5', '11+')).toBe(0);
-    expect(pointsFor('11+', '0-5')).toBe(0);
+  it('gives 10 for the right bucket, 3 when the over misses it by 1 or 2 runs, and 0 otherwise', () => {
+    for (const [bucket, runs] of [['0-5', 0], ['0-5', 5], ['6-10', 6], ['6-10', 10], ['11+', 11], ['11+', 30]]) {
+      expect(pointsFor(bucket, runs)).toBe(10);
+    }
+    expect(pointsFor('0-5', 6)).toBe(3);
+    expect(pointsFor('0-5', 7)).toBe(3);
+    expect(pointsFor('0-5', 8)).toBe(0);
+    expect(pointsFor('6-10', 4)).toBe(3);
+    expect(pointsFor('6-10', 12)).toBe(3);
+    expect(pointsFor('11+', 9)).toBe(3);
+    expect(pointsFor('11+', 8)).toBe(0);
+  });
+
+  it('never pays the middle bucket for a far miss (always picking 6–10 can score 0)', () => {
+    expect(pointsFor('6-10', 0)).toBe(0);
+    expect(pointsFor('6-10', 3)).toBe(0);
+    expect(pointsFor('6-10', 13)).toBe(0);
+    expect(pointsFor('6-10', 20)).toBe(0);
+  });
+
+  it('pays a wicket call: 8 for a right "yes", 2 for a right "no", 0 when wrong', () => {
+    expect(wicketPointsFor('yes', 1)).toBe(8);
+    expect(wicketPointsFor('yes', 2)).toBe(8);
+    expect(wicketPointsFor('yes', 0)).toBe(0);
+    expect(wicketPointsFor('no', 0)).toBe(2);
+    expect(wicketPointsFor('no', 1)).toBe(0);
   });
 
   it('locks an over from its first delivery', () => {
@@ -126,7 +146,7 @@ describe('prediction rules', () => {
   it('decides an over from its stored balls', () => {
     const target = { game: 1, innings: 1, over: 4 };
     const legal = (runs, extras = 0) => ({ runs, extras, extraType: extras ? 'bye' : null });
-    const sixBalls = [legal(4), legal(0), { runs: 0, extras: 1, extraType: 'wide' }, legal(1), legal(0, 2), legal(6), legal(0)];
+    const sixBalls = [legal(4), legal(0), { runs: 0, extras: 1, extraType: 'wide' }, legal(1), legal(0, 2), legal(6), { ...legal(0), wicket: true }];
     const during = storedBall({ over: 4, legalBalls: 28 });
 
     // 6 legal balls (the wide does not count) → complete; all runs count, including extras.
@@ -134,6 +154,7 @@ describe('prediction rules', () => {
       status: 'complete',
       runs: 14,
       bucket: '11+',
+      wickets: 1,
     });
     expect(decideOver(target, sixBalls.slice(0, 5), during, OVERS)).toEqual({ status: 'pending' });
     // All out part-way through the over: the over ends there and is scored on its runs.
@@ -142,6 +163,7 @@ describe('prediction rules', () => {
       status: 'complete',
       runs: 3,
       bucket: '0-5',
+      wickets: 0,
     });
     // The innings ended before the over began: nobody can be right or wrong.
     expect(decideOver({ ...target, over: 9 }, [], allOut, OVERS)).toEqual({ status: 'void' });
@@ -275,18 +297,18 @@ describe('scoring and the leaderboard', () => {
     const runs = await runsInOver(1, 2);
     const actual = bucketForRuns(runs);
     const settled = await scorePendingPredictions('demo');
-    expect(settled).toEqual([{ game: 1, innings: 1, over: 2, status: 'complete', runs, bucket: actual }]);
+    expect(settled).toEqual([{ game: 1, innings: 1, over: 2, status: 'complete', runs, bucket: actual, wickets: expect.any(Number) }]);
 
     for (const [i, fan] of fans.entries()) {
       const stored = await Prediction.findOne({ userId: fan.id }).lean();
-      expect(stored).toMatchObject({ status: 'scored', actualRuns: runs, actualBucket: actual, points: pointsFor(buckets[i], actual) });
+      expect(stored).toMatchObject({ status: 'scored', actualRuns: runs, actualBucket: actual, points: pointsFor(buckets[i], runs) });
     }
 
     // Running the scorer again changes nothing.
     expect(await scorePendingPredictions('demo')).toEqual([]);
     const { leaderboard } = await getLeaderboard('demo');
     expect(leaderboard.map((entry) => entry.points).sort((a, b) => b - a)).toEqual(
-      buckets.map((bucket) => pointsFor(bucket, actual)).sort((a, b) => b - a),
+      buckets.map((bucket) => pointsFor(bucket, runs)).sort((a, b) => b - a),
     );
   });
 
@@ -319,7 +341,7 @@ describe('scoring and the leaderboard', () => {
     expect(leaderboard.map(({ name, rank, points }) => ({ name, rank, points }))).toEqual([
       { name: 'Ravi', rank: 1, points: 20 },
       { name: 'Sana', rank: 1, points: 20 },
-      { name: 'Tom', rank: 3, points: pointsFor(wrong0, exact0) },
+      { name: 'Tom', rank: 3, points: pointsFor(wrong0, runsOver0) },
     ]);
     expect(leaderboard[0]).toMatchObject({ predictions: 2, exact: 2, close: 0 });
     expect(me).toMatchObject({ name: 'Tom', rank: 3 });
@@ -381,6 +403,83 @@ describe('scoring and the leaderboard', () => {
     expect(message).toMatchObject({ type: 'leaderboard', players: 1 });
     expect(message).not.toHaveProperty('seq'); // only ball messages carry seq
     expect(message.leaderboard[0]).toMatchObject({ name: 'Live Lata', points: stored.points });
+  });
+});
+
+describe('the wicket pick', () => {
+  // Wickets in one over, counted from the public ball feed (independently of the scorer).
+  async function wicketsInOver(innings, over) {
+    const { body } = await request(app).get('/api/matches/demo/balls?since=0');
+    return body.balls.filter((ball) => ball.game === 1 && ball.innings === innings && ball.over === over && ball.wicket).length;
+  }
+
+  it('takes a runs pick and a wicket call for the same over, but only one of each', async () => {
+    const fan = await signupFan('Wicket Fan');
+    expect((await predict(fan.token, { innings: 1, over: 3, bucket: '6-10' })).status).toBe(201);
+    const call = await predict(fan.token, { innings: 1, over: 3, market: 'wicket', call: 'yes' });
+    expect(call.status).toBe(201);
+    expect(call.body.prediction).toMatchObject({ over: 3, market: 'wicket', call: 'yes', bucket: null, status: 'pending' });
+    const again = await predict(fan.token, { innings: 1, over: 3, market: 'wicket', call: 'no' });
+    expect(again.status).toBe(409);
+    expect(again.body.error).toMatch(/already made a wicket call for over 3/);
+    expect((await predict(fan.token, { innings: 1, over: 3, bucket: '0-5' })).status).toBe(409);
+  });
+
+  it('rejects a wicket pick without a valid call, and keeps the runs contract unchanged', async () => {
+    const fan = await signupFan('Strict Fan');
+    const noCall = await predict(fan.token, { innings: 1, over: 3, market: 'wicket' });
+    expect(noCall.status).toBe(400);
+    expect(JSON.stringify(noCall.body)).toMatch(/call must be one of: yes, no/);
+    expect((await predict(fan.token, { innings: 1, over: 3, market: 'wicket', call: 'maybe' })).status).toBe(400);
+    expect((await predict(fan.token, { innings: 1, over: 3, market: 'toss', bucket: '0-5' })).status).toBe(400);
+    const noBucket = await predict(fan.token, { innings: 1, over: 3 });
+    expect(noBucket.status).toBe(400);
+    expect(JSON.stringify(noBucket.body)).toMatch(/bucket must be one of: 0-5, 6-10, 11\+/);
+    // The original request shape still works and is stored as a runs pick.
+    const runs = await predict(fan.token, { innings: 1, over: 3, bucket: '11+' });
+    expect(runs.status).toBe(201);
+    expect(runs.body.prediction).toMatchObject({ market: 'runs', bucket: '11+', call: null });
+  });
+
+  it('locks the wicket pick at the first ball of the over, like the runs pick', async () => {
+    const fan = await signupFan('Late Fan');
+    await bowlUntil(() => currentInnings().legalBalls > 0);
+    const late = await predict(fan.token, { innings: 1, over: 0, market: 'wicket', call: 'no' });
+    expect(late.status).toBe(409);
+  });
+
+  it('scores both calls from the stored balls once the over is complete', async () => {
+    const [bold, safe] = await Promise.all(['Bold Fan', 'Safe Fan'].map(signupFan));
+    await predict(bold.token, { innings: 1, over: 2, market: 'wicket', call: 'yes' });
+    await predict(safe.token, { innings: 1, over: 2, market: 'wicket', call: 'no' });
+    await bowlUntil(overIsFinished(1, 2));
+    const wickets = await wicketsInOver(1, 2);
+    await scorePendingPredictions('demo');
+
+    const boldPick = await Prediction.findOne({ userId: bold.id }).lean();
+    const safePick = await Prediction.findOne({ userId: safe.id }).lean();
+    expect(boldPick).toMatchObject({ status: 'scored', actualWickets: wickets, points: wickets > 0 ? 8 : 0 });
+    expect(safePick).toMatchObject({ status: 'scored', actualWickets: wickets, points: wickets > 0 ? 0 : 2 });
+  });
+
+  it('scores a wicket over and a quiet over correctly (overs found by bowling)', async () => {
+    // Bowl a whole innings, then predict nothing but check the scorer against overs with and without wickets.
+    const fan = await signupFan('Every Over Fan');
+    for (let over = 1; over < 8; over += 1) await predict(fan.token, { innings: 1, over, market: 'wicket', call: 'yes' });
+    await bowlUntil(overIsFinished(1, 7));
+    await scorePendingPredictions('demo');
+    for (let over = 1; over < 8; over += 1) {
+      const pick = await Prediction.findOne({ userId: fan.id, over }).lean();
+      expect(pick.points).toBe((await wicketsInOver(1, over)) > 0 ? 8 : 0);
+    }
+  });
+
+  it('drops the old one-pick-per-over index at startup so both picks fit', async () => {
+    await Prediction.collection.createIndex({ matchId: 1, userId: 1, game: 1, innings: 1, over: 1 }, { unique: true });
+    await ensureIndexes();
+    const names = (await Prediction.collection.indexes()).map((index) => index.name);
+    expect(names).not.toContain('matchId_1_userId_1_game_1_innings_1_over_1');
+    expect(names).toContain('matchId_1_userId_1_game_1_innings_1_over_1_market_1');
   });
 });
 

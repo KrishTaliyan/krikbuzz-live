@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { CHAT_MAX_LENGTH } from '../models/ChatMessage.js';
-import { BUCKETS } from '../models/Prediction.js';
+import { BUCKETS, MARKETS, WICKET_CALLS } from '../models/Prediction.js';
 
 // GET /api/matches/:id/balls?since=<seq>. Query values arrive as strings, so they are coerced.
 export const ballsQuerySchema = z.object({
@@ -11,18 +11,34 @@ export const ballsQuerySchema = z.object({
     .default(0),
 });
 
-// POST /api/matches/:id/predictions { innings, over, bucket }
+// POST /api/matches/:id/predictions
+//   { innings, over, bucket }                     the runs pick (the original contract, unchanged)
+//   { innings, over, market: "wicket", call }     will a wicket fall in that over? call "yes" | "no"
 // `over` uses the same 0-based numbering as balls (over 0 = balls 0.1 to 0.6); the upper limit
 // depends on the match format and is checked by the service. Any other field (e.g. "points")
 // is dropped: points are only ever calculated by the server.
-export const predictionSchema = z.object({
+const overFields = {
   innings: z.union([z.literal(1), z.literal(2)], { error: 'innings must be 1 or 2' }),
   over: z
     .number({ error: 'over must be a whole number' })
     .int('over must be a whole number')
     .min(0, 'over cannot be negative'),
-  bucket: z.enum(BUCKETS, { error: `bucket must be one of: ${BUCKETS.join(', ')}` }),
-});
+};
+const bucketError = `bucket must be one of: ${BUCKETS.join(', ')}`;
+const callError = `call must be one of: ${WICKET_CALLS.join(', ')}`;
+export const predictionSchema = z
+  .object({
+    ...overFields,
+    market: z.enum(MARKETS, { error: `market must be one of: ${MARKETS.join(', ')}` }).default('runs'),
+    bucket: z.enum(BUCKETS, { error: bucketError }).optional(),
+    call: z.enum(WICKET_CALLS, { error: callError }).optional(),
+  })
+  .superRefine((pick, context) => {
+    if (pick.market === 'runs' && !pick.bucket) context.addIssue({ code: 'custom', path: ['bucket'], message: bucketError });
+    if (pick.market === 'wicket' && !pick.call) context.addIssue({ code: 'custom', path: ['call'], message: callError });
+  })
+  // Keep only the field that belongs to the pick type.
+  .transform(({ market, bucket, call, ...over }) => (market === 'wicket' ? { ...over, market, call } : { ...over, market, bucket }));
 
 // GET /api/matches/:id/leaderboard?limit=<n>
 export const leaderboardQuerySchema = z.object({

@@ -109,7 +109,7 @@ protected request.
 | --- | --- | --- |
 | `users` | `name`, `email`, `passwordHash` (never selected by default), `role` (`fan` \| `admin`), timestamps | **unique** `email` (stored lower-case), so two concurrent signups with the same email cannot both succeed |
 | `balls` | `matchId`, `seq`, `game`, `innings`, `over` (0-based), `ball` (1–6), `battingTeam`, `bowlingTeam`, `batter`, `nonStriker`, `bowler`, `runs` (off the bat), `extras`, `extraType` (`wide` \| `noball` \| `bye` \| `legbye` \| null), `wicket`, `wicketType`, `dismissedBatter`, `freeHit`, `scoreAfter` {runs, wickets, legalBalls, overs, runRate, target, batters at the crease (striker first), bowler figures}, `commentary` (the line under the ball, only after it passed its checks; null until then), `commentarySource` (`ai` \| `template` \| null: an AI line may replace a template line, never the reverse), `createdAt` | **unique** `(matchId, seq)`: the database refuses a reused seq; `(matchId, game, seq)` for loading one game in order |
-| `predictions` | `matchId`, `userId`, `game` (set by the server), `innings`, `over` (0-based, like balls), `bucket` (`0-5` \| `6-10` \| `11+`), `status` (`pending` \| `scored` \| `void`), and, written only by the scorer: `points`, `actualRuns`, `actualBucket`, `scoredAt`; `createdAt` | **unique** `(matchId, userId, game, innings, over)`: one prediction per fan per over even under concurrent requests; `(matchId, status)` for the scorer and the leaderboard; TTL on `createdAt` (7 days) |
+| `predictions` | `matchId`, `userId`, `game` (set by the server), `innings`, `over` (0-based, like balls), `market` (`runs` \| `wicket`; missing on picks made before the wicket pick existed, which are runs picks), `bucket` (`0-5` \| `6-10` \| `11+`, runs picks) or `call` (`yes` \| `no`, wicket picks), `status` (`pending` \| `scored` \| `void`), and, written only by the scorer: `points`, `actualRuns`, `actualBucket`, `actualWickets`, `scoredAt`; `createdAt` | **unique** `(matchId, userId, game, innings, over, market)`: one pick of each type per fan per over even under concurrent requests (the older index without `market` is dropped by name at startup, since creating indexes never removes old ones); `(matchId, status)` for the scorer and the leaderboard; TTL on `createdAt` (7 days) |
 | `alertsubscriptions` | `matchId`, `userId`, `endpoint` (the browser's push service URL), `keys` {`p256dh`, `auth`}, `lastAlertAt`, timestamps | **unique** `(matchId, endpoint)`: one subscription per device; `(matchId, lastAlertAt)` to find devices due an alert; `userId` for the 5-device limit; TTL on `updatedAt` (30 days, renewed on every visit) |
 | `chatmessages` | `matchId`, `userId`, `userName` (at the time of posting), `text` (≤ 280), `status` (`visible` \| `held` \| `rejected` \| `expired`), `moderation` {`source`: `blocklist` \| `ai`, `category`}, `createdAt` | `(matchId, status, createdAt)` for chat history; `(status, createdAt)` for the held-message retry; TTL on `createdAt` (3 days) |
 
@@ -352,9 +352,17 @@ matched the server's stored balls exactly, with no gaps or duplicates.
 
 ## 8. Predictions and leaderboard (implemented)
 
-Before each over, a signed-in fan picks how many runs it will produce: `0-5`, `6-10` or `11+`
-(all runs count, including extras). The right bucket earns 10 points, a neighbouring bucket 3,
-otherwise 0 (`0-5` and `11+` are not neighbours).
+Before each over, a signed-in fan makes two picks, each locked in with one tap:
+
+- **Runs:** `0-5`, `6-10` or `11+` (all runs count, including extras). The right bucket earns 10
+  points; an over that misses the bucket by 1 or 2 runs earns 3 (pick `6-10`, the over goes for 4
+  or 12); anything further earns 0. The first version gave 3 points for "the bucket next door", but
+  the middle bucket is next to both others, so always picking `6-10` could never score 0. Scoring by
+  runs instead fixed that (from 26 Dec; picks scored before keep their points).
+- **Wicket this over?** `yes` earns 8 if at least one wicket falls in the over, `no` earns 2 if
+  none does. About one over in four has a wicket in the demo match, so the bold call pays more.
+  Sent as `{ innings, over, market: "wicket", call }`; the runs pick keeps the original request
+  shape `{ innings, over, bucket }` unchanged.
 
 ```mermaid
 sequenceDiagram

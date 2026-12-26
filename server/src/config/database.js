@@ -26,7 +26,9 @@ export function logDatabaseEvents(connection = mongoose.connection) {
 // waits for them. Running this before accepting traffic means database-level rules such as
 // "no duplicate emails" are enforced from the very first request.
 export async function ensureIndexes() {
-  await Promise.all(Object.values(mongoose.models).map((model) => model.init()));
+  const models = Object.values(mongoose.models);
+  await Promise.all(models.map((model) => model.dropLegacyIndexes?.()));
+  await Promise.all(models.map((model) => model.init()));
 }
 
 export async function disconnectDatabase() {
