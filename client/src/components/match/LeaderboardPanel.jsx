@@ -42,7 +42,7 @@ export default function LeaderboardPanel({ board, onRetry }) {
     <div className="rounded-3xl border border-ink-700 bg-ink-850/80 p-4 sm:p-5">
       <table className="w-full text-sm">
         <caption className="pb-3 text-left text-xs text-ink-400">
-          {players === 1 ? '1 fan' : `${players} fans`} on the board · runs: 10 for the right bucket, 3 within 2 runs · wicket call: 8 (yes) or 2 (no) ·
+          {players === 1 ? '1 fan' : `${players} fans`} on the board · 10 points for the right bucket, 3 for the one next to it ·
           last 7 days
         </caption>
         <thead>

@@ -27,8 +27,11 @@ export function logDatabaseEvents(connection = mongoose.connection) {
 // "no duplicate emails" are enforced from the very first request.
 export async function ensureIndexes() {
   const models = Object.values(mongoose.models);
-  await Promise.all(models.map((model) => model.dropLegacyIndexes?.()));
+  await Promise.all(models.map((model) => model.cleanUpRemovedFeatures?.()));
   await Promise.all(models.map((model) => model.init()));
+  // init() runs only once per process; createIndexes() builds any declared index still missing
+  // (e.g. one just dropped above) and does nothing for those that exist.
+  await Promise.all(models.map((model) => model.createIndexes()));
 }
 
 export async function disconnectDatabase() {

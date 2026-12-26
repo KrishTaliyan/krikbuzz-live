@@ -5,7 +5,7 @@ import LiveMatchCard from '../components/LiveMatchCard.jsx';
 const FEATURES = [
   { icon: Radio, title: 'Every ball, live', text: 'Each delivery reaches every fan within a second, with a line of commentary.' },
   { icon: History, title: 'Never miss a ball', text: 'Lose your signal and the app replays every ball you missed, in order, then carries on live.' },
-  { icon: Target, title: 'Predict the over', text: 'Pick how many runs the next over brings and whether a wicket falls. Level up, keep a streak and earn badges.' },
+  { icon: Target, title: 'Predict the over', text: 'Pick how many runs the next over brings. 10 points for the right bucket, 3 for the one next to it.' },
   { icon: Sparkles, title: 'Ask the match', text: "Type or say a question. Answers use only this match's live data, and say so when it can't answer." },
   { icon: MessagesSquare, title: 'Chat with fans', text: 'Every message is checked before anyone else sees it.' },
   { icon: Smartphone, title: 'Made for your phone', text: 'Install it on your home screen. Offline, it shows the last scorecard it saved; wicket alerts reach you with the app closed.' },

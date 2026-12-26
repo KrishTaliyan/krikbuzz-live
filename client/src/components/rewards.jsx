@@ -1,4 +1,4 @@
-import { Crosshair, Flag, Flame, Lock, Medal, Shield, Target, Trophy, Zap } from 'lucide-react';
+import { Flag, Flame, Lock, Medal, Shield, Target, Trophy, Zap } from 'lucide-react';
 
 // Shared pieces for levels and badges. The record itself (points, streak, level, which badges are
 // earned) always comes from the server, worked out from the stored, scored predictions.
@@ -9,7 +9,6 @@ export const BADGE_ICONS = {
   'hat-trick': Flame,
   'maiden-reader': Shield,
   'carnage-call': Zap,
-  'wicket-whisperer': Crosshair,
   century: Trophy,
   sharpshooter: Medal,
 };

@@ -31,7 +31,6 @@ export const BADGES = [
   { id: 'hat-trick', name: 'Hat-trick', description: '3 scoring picks in a row', earned: (r) => r.bestStreak >= 3 },
   { id: 'maiden-reader', name: 'Maiden reader', description: 'Pick 0–5 for an over that went for 0', earned: (r) => r.calledMaiden },
   { id: 'carnage-call', name: 'Carnage call', description: 'Pick 11+ for an over that went for 11 or more', earned: (r) => r.calledCarnage },
-  { id: 'wicket-whisperer', name: 'Wicket whisperer', description: 'Call "wicket" right 3 times', earned: (r) => r.wicketCallsRight >= 3 },
   { id: 'century', name: 'Century', description: 'Reach 100 points', earned: (r) => r.points >= 100 },
   { id: 'sharpshooter', name: 'Sharpshooter', description: '10 exact runs buckets', earned: (r) => r.exact >= 10 },
 ];
@@ -44,7 +43,6 @@ export function buildRecord(scored) {
     predictions: scored.length,
     exact: 0,
     close: 0,
-    wicketCallsRight: 0,
     streak: 0,
     bestStreak: 0,
     calledMaiden: false,
@@ -53,14 +51,10 @@ export function buildRecord(scored) {
   for (const prediction of scored) {
     const points = prediction.points ?? 0;
     record.points += points;
-    if (prediction.market === 'wicket') {
-      if (points > 0 && prediction.call === 'yes') record.wicketCallsRight += 1;
-    } else {
-      if (prediction.bucket === prediction.actualBucket) record.exact += 1;
-      else if (points > 0) record.close += 1;
-      if (prediction.bucket === '0-5' && prediction.actualRuns === 0) record.calledMaiden = true;
-      if (prediction.bucket === '11+' && prediction.actualBucket === '11+') record.calledCarnage = true;
-    }
+    if (prediction.bucket === prediction.actualBucket) record.exact += 1;
+    else if (points > 0) record.close += 1;
+    if (prediction.bucket === '0-5' && prediction.actualRuns === 0) record.calledMaiden = true;
+    if (prediction.bucket === '11+' && prediction.actualBucket === '11+') record.calledCarnage = true;
     record.streak = points > 0 ? record.streak + 1 : 0;
     record.bestStreak = Math.max(record.bestStreak, record.streak);
   }
