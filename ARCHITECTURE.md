@@ -665,8 +665,14 @@ flowchart LR
 - Wicket alerts: the private VAPID key is only in the server's environment; subscriptions are only
   accepted for the browsers' push services, at most 5 per fan, and removed only with the fan's own
   token (section 7).
-- Known gap: there is no login attempt throttling yet. It must not block the challenge's load test,
-  which may sign up many users from one IP, so it will be keyed by email and count failures only.
+- Password guessing: at most 10 login attempts per email per client address in 15 minutes (429
+  with `Retry-After` after that, even for the right password); a successful login clears the count.
+  Keyed by email and address together, because the demo fan's password is public: a per-email lock
+  would let anyone lock every judge out of it by failing on purpose. Attempts are counted before the
+  password check, so a burst of simultaneous guesses gets no extra tries. Signup is never limited,
+  so the challenge's load test can sign up many fans from one address. The address comes from the
+  proxy's `X-Forwarded-For` entry (`TRUST_PROXY_HOPS`, 1 on Render), which a client cannot forge.
+  The count lives in memory, like the chat limit, and moves to Redis with several instances.
 
 ## 13. Technical trade-offs
 

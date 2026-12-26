@@ -7,6 +7,7 @@ import { createApp } from '../src/app.js';
 import { requireAuth, requireRole } from '../src/middleware/auth.js';
 import { errorHandler } from '../src/middleware/errorHandler.js';
 import { User } from '../src/models/User.js';
+import { LOGIN_ATTEMPT_LIMIT, loginAttempts } from '../src/services/auth.service.js';
 import { ensureDemoUsers } from '../src/services/demoUsers.service.js';
 import { clearTestDatabase, startTestDatabase, stopTestDatabase } from './helpers/testDatabase.js';
 
@@ -25,6 +26,7 @@ function login(body) {
 beforeAll(startTestDatabase);
 afterAll(stopTestDatabase);
 beforeEach(clearTestDatabase);
+beforeEach(() => loginAttempts.hits.clear());
 
 describe('POST /api/auth/signup', () => {
   it('creates a fan and returns { token, user } without the password', async () => {
@@ -113,6 +115,63 @@ describe('POST /api/auth/login', () => {
   it('rejects a missing password with 400', async () => {
     const response = await login({ email: validFan.email });
     expect(response.status).toBe(400);
+  });
+});
+
+describe('failed login limit', () => {
+  const wrong = { email: validFan.email, password: 'wrong-password-1' };
+  const right = { email: validFan.email, password: validFan.password };
+  const from = (address, body) => request(app).post('/api/auth/login').set('X-Forwarded-For', address).send(body);
+
+  beforeEach(async () => {
+    await signup(validFan).expect(201);
+  });
+
+  it('refuses further attempts after 10 failures, even with the right password, and says when to retry', async () => {
+    for (let i = 0; i < LOGIN_ATTEMPT_LIMIT; i += 1) await from('203.0.113.5', wrong).expect(401);
+    const res = await from('203.0.113.5', right).expect(429);
+    expect(res.body.error).toMatch(/Too many failed logins.*Try again in 15 minutes/);
+    expect(Number(res.headers['retry-after'])).toBeGreaterThan(890);
+    expect(Number(res.headers['retry-after'])).toBeLessThanOrEqual(900);
+    expect(res.body.token).toBeUndefined();
+  });
+
+  it('a successful login clears the failures', async () => {
+    for (let i = 0; i < LOGIN_ATTEMPT_LIMIT - 1; i += 1) await from('203.0.113.5', wrong).expect(401);
+    await from('203.0.113.5', right).expect(200);
+    for (let i = 0; i < LOGIN_ATTEMPT_LIMIT - 1; i += 1) await from('203.0.113.5', wrong).expect(401);
+    await from('203.0.113.5', right).expect(200);
+  });
+
+  it('locks only that address: a stranger failing on purpose cannot lock the account for everyone', async () => {
+    for (let i = 0; i < LOGIN_ATTEMPT_LIMIT; i += 1) await from('198.51.100.7', wrong).expect(401);
+    await from('198.51.100.7', right).expect(429);
+    await from('203.0.113.5', right).expect(200);
+  });
+
+  it('does not limit other emails from the same address', async () => {
+    for (let i = 0; i < LOGIN_ATTEMPT_LIMIT; i += 1) await from('203.0.113.5', wrong).expect(401);
+    await signup({ name: 'Second Fan', email: 'second@example.com', password: 'square-cut-6' }).expect(201);
+    await from('203.0.113.5', { email: 'second@example.com', password: 'square-cut-6' }).expect(200);
+  });
+
+  it('counts attempts sent at the same moment, so a burst cannot get extra guesses', async () => {
+    const results = await Promise.all(Array.from({ length: 15 }, () => from('203.0.113.9', wrong)));
+    const statuses = results.map((res) => res.status).sort();
+    expect(statuses.filter((status) => status === 401)).toHaveLength(LOGIN_ATTEMPT_LIMIT);
+    expect(statuses.filter((status) => status === 429)).toHaveLength(15 - LOGIN_ATTEMPT_LIMIT);
+  });
+
+  it('never limits signup: 30 fans can sign up from one address', async () => {
+    const results = await Promise.all(
+      Array.from({ length: 30 }, (_, i) =>
+        request(app)
+          .post('/api/auth/signup')
+          .set('X-Forwarded-For', '203.0.113.20')
+          .send({ name: `Fan ${i}`, email: `fan${i}@example.com`, password: 'cover-drive-4' }),
+      ),
+    );
+    expect(results.every((res) => res.status === 201)).toBe(true);
   });
 });
 

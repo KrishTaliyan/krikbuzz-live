@@ -9,7 +9,7 @@ export async function signup(req, res) {
 }
 
 export async function login(req, res) {
-  const result = await authService.login(req.body);
+  const result = await authService.login(req.body, { address: req.ip });
   res.json(result);
 }
 

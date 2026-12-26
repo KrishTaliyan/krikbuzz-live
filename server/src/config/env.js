@@ -61,6 +61,10 @@ export const config = {
     commentaryPerDay: Number(process.env.AI_COMMENTARY_PER_DAY ?? 250),
     askPerMinute: Number(process.env.AI_ASK_PER_MINUTE ?? 5),
   },
+  // How many proxies sit between the internet and this server (Render: 1). Express then reads the
+  // client's address from the last X-Forwarded-For entry its proxy added, which a client cannot
+  // forge. Used to limit failed logins per address. 0 = no proxy (the socket address is used).
+  trustProxyHops: Number(process.env.TRUST_PROXY_HOPS ?? 1),
   // Wicket alerts (Web Push). Without both VAPID keys the alerts are switched off and the app does
   // not offer them. The subject identifies the sender to push services (a URL or mailto:).
   push: {

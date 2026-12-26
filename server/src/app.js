@@ -27,6 +27,7 @@ export function createApp({
   alerts = new AlertService(config.push),
 } = {}) {
   const app = express();
+  app.set('trust proxy', config.trustProxyHops);
   app.locals.simulators = simulators;
   app.locals.hub = hub;
   app.locals.llm = llm;

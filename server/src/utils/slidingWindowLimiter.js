@@ -31,6 +31,11 @@ export class SlidingWindowLimiter {
     return { allowed: true, remaining: this.limit - recent.length };
   }
 
+  // Forgets one key's actions (e.g. a successful login clears that login's failed attempts).
+  clear(key) {
+    this.hits.delete(key);
+  }
+
   // Forgets keys with no recent actions, at most once a minute, so memory does not grow with
   // every user who ever chatted.
   sweep(now) {
