@@ -57,7 +57,7 @@ continues from the balls stored in MongoDB.
 | Extra | Match insights: a score progression chart (runs by over for both innings, wickets marked, the target line), a win predictor (each side's chance from runs, wickets and balls left; a small formula fitted to 1,500 simulated games, not AI), the latest ball with its commentary next to the batters and bowler, older overs folded into one line each with an "Over commentary" button, and audio commentary that reads each ball aloud with the device's own speech | ✅ Done (checked in a browser on a production build: chart, predictor and folded overs on phone and laptop; live screen 19/19 and navigation 24/24 still pass) |
 | M7 | Responsive, accessible UI with loading, empty and error states | ✅ Done (navigation: header links on laptops, a bottom bar with icons on phones and tablets; separate Predictions, Leaderboard and Fan Zone pages that share the live match's one connection; live match screen: loading/error/empty states, keyboard tabs, screen-reader announcements for key moments, page transitions, and with reduced motion only fades (checked by sampling the page while it animates); two columns on laptops with the match on the left and predict/ask/alerts on the right; home page with the live match, Watch live and one-tap access to predictions, leaderboard and fan zone; the profile shows the fan's rank, points and exact picks. Checked with screenshots of every screen at 390 px and 1280 px) |
 | G1 | WebSocket hub across 2 instances with Redis pub/sub: fans on either server get every ball, chat message, reaction and leaderboard update, a fan can drop off one server and catch up on the other, and the audience count covers both. If Redis fails, balls keep coming from MongoDB | ✅ Done (15 tests, also run against a real Redis in CI; two server processes with 50 fans split between them, see [Two instances](#two-instances-with-redis)). The live link runs one instance; the second is switched on with settings only |
-| G2 | AI innings summary: a headline and 3 highlights when an innings ends, on the live match screen. Our code writes one from the stored balls at once, and the AI's version (tagged "AI") replaces it after its numbers and names are checked | ✅ Done (11 tests; five simulated innings on the real model, all passed the checks, see [Innings summary](#innings-summary)) |
+| G2 | AI innings summary: a headline and 3 highlights when an innings ends, on the live match screen. Our code writes one from the stored balls at once, and the AI's version (tagged "AI") replaces it after its numbers and names are checked | ✅ Done and live (checked on the live link on 27 Dec: ours first, then the AI's version once fans were watching; 11 tests; five simulated innings on the real model all passed the checks, see [Innings summary](#innings-summary)) |
 
 ## Repository layout
 
@@ -252,6 +252,9 @@ arrived more than 2.5 s apart. The "server → fan" figure (p50 739 ms, p95 1006
 server's clock with the test machine's, and that machine's clock was about 0.6 s fast (measured
 against time.google.com and against the server's own `Date` header), so the real delay was about
 0.15 s typical and under 0.6 s at worst.
+
+Repeated on 27 Dec after G1 and G2 went live: 50 fans got balls 77648–77655 in order with no
+duplicates, the last fan at most 41 ms after the first, and all 10 reconnecting fans caught up exactly.
 
 ### Soak test
 
