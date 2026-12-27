@@ -1,4 +1,4 @@
-import { ChevronRight, Sparkles } from 'lucide-react';
+import { ChevronRight, Sparkles, Volume2, VolumeX } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router';
 import Tabs from '../components/Tabs.jsx';
@@ -10,8 +10,12 @@ import SavedCopyNotice from '../components/match/SavedCopyNotice.jsx';
 import ScorecardPanel from '../components/match/ScorecardPanel.jsx';
 import ScorePanel from '../components/match/ScorePanel.jsx';
 import RecentOvers from '../components/match/RecentOvers.jsx';
+import ScoreWorm from '../components/match/ScoreWorm.jsx';
 import WicketAlerts from '../components/match/WicketAlerts.jsx';
+import { useGameBalls } from '../hooks/useGameBalls.js';
 import { useMatch } from '../hooks/useMatch.js';
+import { canSpeak, useSpokenCommentary } from '../hooks/useSpokenCommentary.js';
+import { pickCommentary } from '../utils/commentary.js';
 import { useWicketAlerts } from '../hooks/useWicketAlerts.js';
 
 export default function LiveMatchPage() {
@@ -19,6 +23,10 @@ export default function LiveMatchPage() {
   const [activeTab, setActiveTab] = useState('feed');
   const { refreshScoreboard } = live;
   const wicketAlerts = useWicketAlerts(matchId);
+  // Every ball of this game, for the score chart and a feed that reaches back to its first over.
+  const gameBalls = useGameBalls(matchId, latestBall, live.balls);
+  const latestLine = pickCommentary(latestBall, latestBall ? live.commentary[latestBall.seq] : null);
+  const spoken = useSpokenCommentary(latestBall, latestLine);
 
   // The scorecard tab shows the server's full scoreboard: fetched when the tab is opened, and again
   // while it is open after each over and each wicket (not every ball: one cached request per over).
@@ -46,7 +54,7 @@ export default function LiveMatchPage() {
           momentBall={momentBall}
         />
         <div className="grid grid-cols-[minmax(0,1fr)] gap-4 sm:grid-cols-2 lg:col-start-1 lg:grid-cols-[minmax(0,1fr)] xl:grid-cols-2">
-          <CreasePanel latestBall={latestBall} />
+          <CreasePanel latestBall={latestBall} line={latestLine} />
           <RecentOvers balls={live.balls} latestBall={latestBall} />
         </div>
         <aside aria-label="Play along" className="space-y-4 lg:col-start-2 lg:row-span-3 lg:row-start-1">
@@ -80,13 +88,31 @@ export default function LiveMatchPage() {
           </div>
           <WicketAlerts alerts={wicketAlerts} />
         </aside>
-        <div className="min-w-0 lg:col-start-1">
+        <div className="min-w-0 space-y-4 lg:col-start-1">
+          <ScoreWorm balls={gameBalls} oversPerInnings={live.match.oversPerInnings} />
+          {canSpeak && (
+            <div className="flex items-center justify-between gap-3 rounded-2xl border border-ink-700 bg-ink-850/80 px-4 py-2.5">
+              <p className="min-w-0 text-sm">
+                <span className="font-semibold">Audio commentary</span>
+                <span className="block text-xs text-ink-400">Each ball read aloud by your device</span>
+              </p>
+              <button
+                type="button"
+                onClick={spoken.toggle}
+                aria-pressed={spoken.on}
+                className={`flex shrink-0 items-center gap-2 rounded-xl px-3.5 py-2 text-sm font-semibold transition-colors ${spoken.on ? 'bg-neon-400 text-ink-950' : 'border border-ink-600 text-white hover:border-neon-400'}`}
+              >
+                {spoken.on ? <Volume2 aria-hidden="true" className="size-4" /> : <VolumeX aria-hidden="true" className="size-4" />}
+                Commentary {spoken.on ? 'on' : 'off'}
+              </button>
+            </div>
+          )}
           <Tabs
             label="Match details"
             activeId={activeTab}
             onChange={setActiveTab}
             tabs={[
-              { id: 'feed', label: 'Ball by ball', content: <BallFeed balls={live.balls} commentary={live.commentary} /> },
+              { id: 'feed', label: 'Ball by ball', content: <BallFeed balls={gameBalls.length > 0 ? gameBalls : live.balls} commentary={live.commentary} /> },
               { id: 'scorecard', label: 'Scorecard', content: <ScorecardPanel scoreboard={live.scoreboard} latestBall={latestBall} /> },
             ]}
           />

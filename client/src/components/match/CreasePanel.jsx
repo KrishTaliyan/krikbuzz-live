@@ -1,12 +1,15 @@
-import { strikeRate } from '../../utils/cricket.js';
+import { motion } from 'framer-motion';
+import { describeBall, overBall, strikeRate } from '../../utils/cricket.js';
+import BallChip from './BallChip.jsx';
 
-// The two batters at the crease (striker first, marked *) and the bowler of the latest ball.
-export default function CreasePanel({ latestBall }) {
+// The two batters at the crease (striker first, marked *), the bowler of the latest ball, and that
+// ball with its commentary line (`line`: the AI line once it has arrived, the server's line before).
+export default function CreasePanel({ latestBall, line }) {
   if (!latestBall) return null;
   const { batters, bowler } = latestBall.scoreAfter;
 
   return (
-    <section aria-label="At the crease" className="rounded-3xl border border-ink-700 bg-ink-850/80 p-4 sm:p-5">
+    <section aria-label="At the crease" className="flex flex-col rounded-3xl border border-ink-700 bg-ink-850/80 p-4 sm:p-5">
       <table className="w-full text-sm">
         <caption className="sr-only">Batters at the crease</caption>
         <thead>
@@ -64,6 +67,30 @@ export default function CreasePanel({ latestBall }) {
           </tbody>
         </table>
       )}
+
+      <div className="mt-auto pt-4">
+        <p className="border-t border-ink-700 pt-3 text-xs font-medium uppercase tracking-wider text-ink-400">Latest ball · {overBall(latestBall)}</p>
+        <div className="mt-2 flex gap-3">
+          <BallChip ball={latestBall} size="sm" />
+          <div className="min-w-0">
+            <p className="text-sm font-semibold">{describeBall(latestBall)}</p>
+            {line && (
+              <motion.p
+                key={`${latestBall.seq}-${line.source}`}
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                transition={{ duration: 0.4 }}
+                className="mt-1 text-sm leading-snug text-ink-300"
+              >
+                {line.source === 'ai' && (
+                  <span className="mr-1.5 rounded bg-ink-700 px-1 py-px align-[1px] text-[10px] font-bold tracking-wider text-neon-300">AI</span>
+                )}
+                {line.text}
+              </motion.p>
+            )}
+          </div>
+        </div>
+      </div>
     </section>
   );
 }

@@ -3,6 +3,7 @@ import { endsInnings, ordinalInnings } from '../../utils/cricket.js';
 import { teamStyle } from '../../utils/teams.js';
 import ConnectionBadge from './ConnectionBadge.jsx';
 import MomentBurst from './MomentBurst.jsx';
+import WinPredictor from './WinPredictor.jsx';
 
 // The big live score, read top to bottom: who is playing, the score, overs and run rate, then
 // the chase. Everything shown comes from the latest ball's scoreAfter snapshot, plus the result
@@ -100,6 +101,10 @@ export default function ScorePanel({ match, latestBall, scoreboard, connection, 
       )}
 
       <StatusLine result={result} score={score} inningsNumber={inningsNumber} inningsOver={inningsOver} bowlingTeam={bowlingTeam} />
+
+      {score && !result && !(inningsNumber === 2 && inningsOver) && (
+        <WinPredictor score={score} innings={inningsNumber} battingTeam={battingTeam} bowlingTeam={bowlingTeam} oversPerInnings={match.oversPerInnings} />
+      )}
 
       <MomentBurst ball={momentBall} />
     </section>
