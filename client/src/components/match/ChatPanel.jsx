@@ -79,7 +79,7 @@ export default function ChatPanel({ chat, connection, watching = null }) {
             const mine = message.userId === user?.id;
             const time = (
               <time dateTime={message.createdAt} className="text-[11px] text-ink-400 tabular-nums">
-                {new Date(message.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                {messageTime(message.createdAt)}
               </time>
             );
             if (mine) {
@@ -164,4 +164,12 @@ export default function ChatPanel({ chat, connection, watching = null }) {
       </div>
     </div>
   );
+}
+
+// "11:53 pm" for a message sent today, "26 Dec, 11:53 pm" for an older one.
+function messageTime(createdAt) {
+  const sent = new Date(createdAt);
+  const time = sent.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  if (sent.toDateString() === new Date().toDateString()) return time;
+  return `${sent.toLocaleDateString([], { day: 'numeric', month: 'short' })}, ${time}`;
 }

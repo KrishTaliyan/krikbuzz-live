@@ -45,7 +45,7 @@ export default function LiveMatchPage() {
           watching={live.watching}
           momentBall={momentBall}
         />
-        <div className="grid grid-cols-[minmax(0,1fr)] gap-4 sm:grid-cols-2 lg:col-start-1 lg:grid-cols-[minmax(0,1fr)] xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+        <div className="grid grid-cols-[minmax(0,1fr)] gap-4 sm:grid-cols-2 lg:col-start-1 lg:grid-cols-[minmax(0,1fr)] xl:grid-cols-2">
           <CreasePanel latestBall={latestBall} />
           <RecentOvers balls={live.balls} latestBall={latestBall} />
         </div>
