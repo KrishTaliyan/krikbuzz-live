@@ -80,7 +80,7 @@ export default function AppLayout() {
         Skip to content
       </a>
 
-      <header className="sticky top-0 z-40 border-b border-ink-700/60 bg-ink-950/85 backdrop-blur">
+      <header className="on-pitch sticky top-0 z-40 border-b border-ink-700/60 bg-ink-950/85 backdrop-blur">
         <div className="mx-auto flex h-14 max-w-6xl items-center justify-between gap-4 px-4 lg:h-16">
           <Logo />
           <div className="flex items-center gap-2">
@@ -114,7 +114,7 @@ export default function AppLayout() {
 
       <nav
         aria-label="Main"
-        className="fixed inset-x-0 bottom-0 z-40 border-t border-ink-700/80 bg-ink-950/95 pb-[env(safe-area-inset-bottom)] backdrop-blur lg:hidden"
+        className="on-pitch fixed inset-x-0 bottom-0 z-40 border-t border-ink-700/80 bg-ink-950/95 pb-[env(safe-area-inset-bottom)] backdrop-blur lg:hidden"
       >
         <ul className="mx-auto grid h-16 max-w-xl grid-cols-5">
           {NAV_ITEMS.map(({ to, label, shortLabel, icon: Icon, end }) => (

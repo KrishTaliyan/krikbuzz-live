@@ -26,7 +26,7 @@ export default function ScorePanel({ match, latestBall, scoreboard, connection, 
   return (
     <section
       aria-labelledby="score-heading"
-      className="relative overflow-hidden rounded-3xl border border-ink-700 bg-linear-to-br from-ink-850 via-ink-900 to-ink-950 p-5 sm:p-7"
+      className="on-pitch relative overflow-hidden rounded-3xl border border-ink-700 bg-linear-to-br from-ink-850 via-ink-900 to-ink-950 p-5 sm:p-7"
     >
       <div
         aria-hidden="true"

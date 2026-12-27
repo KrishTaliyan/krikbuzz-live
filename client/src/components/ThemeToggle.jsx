@@ -2,7 +2,7 @@ import { Moon, Sun } from 'lucide-react';
 import { useState } from 'react';
 
 const STORAGE_KEY = 'krikbuzz:theme';
-const THEME_COLOURS = { dark: '#050607', light: '#e9f0de' };
+const THEME_COLOURS = { dark: '#050607', light: '#0b4a2b' };
 
 // Dark (the default) or light. The choice is saved on this device; index.html applies it before the
 // first paint. The colours themselves are in index.css.

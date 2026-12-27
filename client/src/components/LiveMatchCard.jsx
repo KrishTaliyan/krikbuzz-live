@@ -35,7 +35,7 @@ export default function LiveMatchCard({ matchId = 'demo' }) {
   const batting = latest ? teamStyle(latest.battingTeam) : null;
 
   return (
-    <article className="rounded-3xl border border-ink-700 bg-ink-850/90 p-5 sm:p-6">
+    <article className="on-pitch rounded-3xl border border-ink-700 bg-ink-850/90 p-5 sm:p-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <ConnectionBadge connection={live.connection} watching={live.watching} />
         <p className="text-xs uppercase tracking-wider text-ink-400">

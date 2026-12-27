@@ -34,16 +34,36 @@
   (lime, amber, light red) gets a darker shade of the same colour.
 */
 :root[data-theme='light'] {
-  /* Surfaces with a hint of the brand's lime and a cool mint, so the page is not plain white */
-  --color-ink-950: #e9f0de;
-  --color-ink-900: #f4f8ec;
-  --color-ink-850: #fcfdf8;
-  --color-ink-800: #e4ecd6;
-  --color-ink-700: #d2dcc0;
-  --color-ink-600: #b7c4a1;
-  --color-ink-400: #556052;
-  --color-ink-300: #34402f;
+  /* Outfield greens rather than white: a green page with pale mint cards on it */
+  --color-ink-950: #cfe8c9;
+  --color-ink-900: #e3f3dc;
+  --color-ink-850: #f1faeb;
+  --color-ink-800: #d3eac8;
+  --color-ink-700: #aed3a3;
+  --color-ink-600: #8cbb82;
+  --color-ink-400: #456049;
+  --color-ink-300: #26402c;
   --color-white: #10170c;
+}
+
+/*
+  Light theme, .on-pitch: the header, the bottom bar and the scoreboard are deep green with white
+  text. Inside them the scale is turned back to light-on-dark, so their contents follow by themselves.
+*/
+:root[data-theme='light'] .on-pitch {
+  --color-ink-950: #0b4a2b;
+  --color-ink-900: #0d5532;
+  --color-ink-850: #0f6239;
+  --color-ink-800: #14703f;
+  --color-ink-700: #2b8655;
+  --color-ink-600: #46a06e;
+  --color-ink-400: #bfe3cb;
+  --color-ink-300: #dff3e5;
+  --color-white: #ffffff;
+  color: #ffffff;
+}
+:root[data-theme='light'] :is(article, section).on-pitch {
+  background: linear-gradient(135deg, #0a4a2b, #11703f 60%, #0e7a63);
 }
 
 /* Dark theme: cards get a faint top highlight and a deep shadow, so they read as raised panels */
@@ -61,7 +81,7 @@
 }
 
 :root[data-theme='light'] :is(.text-neon-300, .text-neon-400, .text-neon-500, .hover\:text-neon-300:hover, .hover\:text-neon-400:hover, .group:hover .group-hover\:text-neon-400) {
-  color: #4a7a00;
+  color: #3c6b00;
 }
 :root[data-theme='light'] :is(.fill-neon-400) {
   fill: #4a7a00;
@@ -80,6 +100,17 @@
 }
 :root[data-theme='light'] :is(.text-orange-400) {
   color: #c2410c;
+}
+
+/* On the deep green the original light accents are the readable ones */
+:root[data-theme='light'] .on-pitch :is(.text-neon-300, .text-neon-400, .text-neon-500, .hover\:text-neon-300:hover, .hover\:text-neon-400:hover) {
+  color: #c6ff2e;
+}
+:root[data-theme='light'] .on-pitch .text-amber-300 {
+  color: #fcd34d;
+}
+:root[data-theme='light'] .on-pitch :is(.text-red-300, .text-red-400) {
+  color: #fecaca;
 }
 
 @layer base {
@@ -102,9 +133,9 @@
 
   html[data-theme='light'] body {
     background-image:
-      radial-gradient(60rem 30rem at 15% -10rem, rgb(198 255 46 / 0.35), transparent),
-      radial-gradient(50rem 30rem at 100% 10rem, rgb(110 231 183 / 0.22), transparent),
-      radial-gradient(40rem 30rem at 0% 70%, rgb(125 211 252 / 0.14), transparent);
+      radial-gradient(60rem 30rem at 15% -10rem, rgb(198 255 46 / 0.55), transparent),
+      radial-gradient(50rem 30rem at 100% 10rem, rgb(45 212 191 / 0.38), transparent),
+      radial-gradient(40rem 30rem at 0% 70%, rgb(56 189 248 / 0.3), transparent);
     background-attachment: fixed;
   }
 
