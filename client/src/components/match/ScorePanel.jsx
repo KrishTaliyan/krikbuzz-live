@@ -70,7 +70,7 @@ export default function ScorePanel({ match, latestBall, scoreboard, connection, 
             {score?.overs ?? '0.0'} <span className="text-lg">ov</span>
           </span>
         </p>
-        <dl className="text-right">
+        <dl className="sm:text-right">
           <dt className="text-[11px] font-semibold uppercase tracking-wider text-ink-400">Run rate</dt>
           <dd className="font-display text-2xl font-bold tabular-nums">{(score?.runRate ?? 0).toFixed(2)}</dd>
         </dl>
@@ -103,11 +103,15 @@ export default function ScorePanel({ match, latestBall, scoreboard, connection, 
 
       <StatusLine result={result} score={score} inningsNumber={inningsNumber} inningsOver={inningsOver} bowlingTeam={bowlingTeam} />
 
-      {score && !result && !(inningsNumber === 2 && inningsOver) && (
-        <WinPredictor score={score} innings={inningsNumber} battingTeam={battingTeam} bowlingTeam={bowlingTeam} oversPerInnings={match.oversPerInnings} />
-      )}
-
-      <Reactions matchId={match.id} burst={reactionBurst} />
+      {/* Footer: who is on top, and the fans' reactions. Side by side from tablet width up. */}
+      <div className="relative mt-5 grid gap-4 border-t border-ink-700/70 pt-4 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end sm:gap-8">
+        {score && !result && !(inningsNumber === 2 && inningsOver) ? (
+          <WinPredictor score={score} innings={inningsNumber} battingTeam={battingTeam} bowlingTeam={bowlingTeam} oversPerInnings={match.oversPerInnings} />
+        ) : (
+          <span className="hidden sm:block" />
+        )}
+        <Reactions matchId={match.id} burst={reactionBurst} />
+      </div>
 
       <MomentBurst ball={momentBall} />
     </section>

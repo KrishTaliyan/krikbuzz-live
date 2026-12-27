@@ -56,7 +56,7 @@ export default function Reactions({ matchId, burst }) {
   };
 
   return (
-    <div className="relative mt-5">
+    <div className="relative">
       <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 bottom-full h-40 overflow-hidden">
         <AnimatePresence>
           {floating.map((item) => (
@@ -74,7 +74,7 @@ export default function Reactions({ matchId, burst }) {
           ))}
         </AnimatePresence>
       </div>
-      <div className="flex items-center justify-between gap-3">
+      <div className="flex items-center justify-between gap-3 sm:flex-col sm:items-end sm:gap-2">
         <p className="text-xs font-semibold uppercase tracking-wider text-ink-400">React live</p>
         <div className="flex gap-1.5" role="group" aria-label="React live">
           {REACTIONS.map((reaction) => (
@@ -84,14 +84,14 @@ export default function Reactions({ matchId, burst }) {
               whileTap={still ? undefined : { scale: 0.85 }}
               onClick={() => react(reaction.id)}
               aria-label={token ? reaction.label : `${reaction.label} (log in to react)`}
-              className="grid size-10 place-items-center rounded-full border border-ink-700 bg-ink-900/70 text-xl transition-colors hover:border-neon-400/60"
+              className="grid size-9 place-items-center rounded-full border border-ink-700 bg-ink-900/70 text-lg transition-colors hover:border-neon-400/60"
             >
               {reaction.emoji}
             </motion.button>
           ))}
         </div>
       </div>
-      <p role="status" className="mt-1 min-h-0 text-right text-xs text-amber-300 empty:hidden">
+      <p role="status" className="absolute right-0 top-full mt-1 whitespace-nowrap text-right text-xs text-amber-300 empty:hidden">
         {notice}
       </p>
     </div>

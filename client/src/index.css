@@ -34,15 +34,23 @@
   (lime, amber, light red) gets a darker shade of the same colour.
 */
 :root[data-theme='light'] {
-  --color-ink-950: #f3f4ef;
-  --color-ink-900: #f9faf6;
-  --color-ink-850: #ffffff;
-  --color-ink-800: #eceee7;
-  --color-ink-700: #dcdfd6;
-  --color-ink-600: #c4c9be;
-  --color-ink-400: #5b6371;
-  --color-ink-300: #394150;
-  --color-white: #0c0f12;
+  /* Surfaces with a hint of the brand's lime and a cool mint, so the page is not plain white */
+  --color-ink-950: #e9f0de;
+  --color-ink-900: #f4f8ec;
+  --color-ink-850: #fcfdf8;
+  --color-ink-800: #e4ecd6;
+  --color-ink-700: #d2dcc0;
+  --color-ink-600: #b7c4a1;
+  --color-ink-400: #556052;
+  --color-ink-300: #34402f;
+  --color-white: #10170c;
+}
+
+/* Light theme: cards lift off the tinted page with a soft green shadow */
+:root[data-theme='light'] :is(.rounded-3xl, .rounded-2xl).border {
+  box-shadow:
+    0 1px 2px rgb(40 60 10 / 0.05),
+    0 10px 28px -16px rgb(60 100 10 / 0.28);
 }
 
 :root[data-theme='light'] :is(.text-neon-300, .text-neon-400, .text-neon-500, .hover\:text-neon-300:hover, .hover\:text-neon-400:hover, .group:hover .group-hover\:text-neon-400) {
@@ -84,7 +92,11 @@
   }
 
   html[data-theme='light'] body {
-    background-image: radial-gradient(60rem 28rem at 50% -8rem, rgb(132 204 22 / 0.12), transparent);
+    background-image:
+      radial-gradient(60rem 30rem at 15% -10rem, rgb(198 255 46 / 0.35), transparent),
+      radial-gradient(50rem 30rem at 100% 10rem, rgb(110 231 183 / 0.22), transparent),
+      radial-gradient(40rem 30rem at 0% 70%, rgb(125 211 252 / 0.14), transparent);
+    background-attachment: fixed;
   }
 
   /* One consistent, clearly visible keyboard focus style across the app */
