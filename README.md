@@ -8,7 +8,7 @@ and ask an AI assistant questions about the match. An always-running demo match 
 a built-in ball simulator, so the app never depends on an external cricket API.
 
 > Built for the India AI Open Round 2 (21–27 Dec). The feature table below is kept honest: only items
-> marked ✅ are implemented and tested; G1 and G2 were not built.
+> marked ✅ are implemented and tested, and anything not running on the live link says so.
 
 ## Live links
 
@@ -56,8 +56,8 @@ continues from the balls stored in MongoDB.
 | Extra | Live reactions: logged-in fans tap 🔥 👏 😮 😢 under the score and they float up on every fan's screen. The server adds up each match's taps and sends one message a second (a burst of taps costs one message per fan, not one per tap); 5 taps per fan every 3 s | ✅ Done (4 server tests; browser check: your tap shows at once, another fan gets one message with the counts, another fan's tap floats up on your screen, tapping too fast is refused with a note) |
 | Extra | Match insights: a score progression chart (runs by over for both innings, wickets marked, the target line), a win predictor (each side's chance from runs, wickets and balls left; a small formula fitted to 1,500 simulated games, not AI), the latest ball with its commentary next to the batters and bowler, older overs folded into one line each with an "Over commentary" button, and audio commentary that reads each ball aloud with the device's own speech | ✅ Done (checked in a browser on a production build: chart, predictor and folded overs on phone and laptop; live screen 19/19 and navigation 24/24 still pass) |
 | M7 | Responsive, accessible UI with loading, empty and error states | ✅ Done (navigation: header links on laptops, a bottom bar with icons on phones and tablets; separate Predictions, Leaderboard and Fan Zone pages that share the live match's one connection; live match screen: loading/error/empty states, keyboard tabs, screen-reader announcements for key moments, page transitions, and with reduced motion only fades (checked by sampling the page while it animates); two columns on laptops with the match on the left and predict/ask/alerts on the right; home page with the live match, Watch live and one-tap access to predictions, leaderboard and fan zone; the profile shows the fan's rank, points and exact picks. Checked with screenshots of every screen at 390 px and 1280 px) |
-| G1 | WebSocket hub across 2 instances with Redis pub/sub | ⏳ Planned |
-| G2 | AI innings summary | ⏳ Planned |
+| G1 | WebSocket hub across 2 instances with Redis pub/sub: fans on either server get every ball, chat message, reaction and leaderboard update, a fan can drop off one server and catch up on the other, and the audience count covers both. If Redis fails, balls keep coming from MongoDB | ✅ Done (14 tests, also run against a real Redis in CI; two server processes with 50 fans split between them, see [Two instances](#two-instances-with-redis)). The live link runs one instance; the second is switched on with settings only |
+| G2 | AI innings summary: a headline and 3 highlights when an innings ends, on the live match screen. Our code writes one from the stored balls at once, and the AI's version (tagged "AI") replaces it after its numbers and names are checked | ✅ Done (11 tests; five simulated innings on the real model, all passed the checks, see [Innings summary](#innings-summary)) |
 
 ## Repository layout
 
@@ -68,7 +68,7 @@ continues from the balls stored in MongoDB.
 │       ├── components/    shared UI; match/ holds the live match screen parts
 │       ├── context/       signed-in user
 │       ├── hooks/         useAuth, useLiveMatch (WebSocket + reconnect), useMatch, useGameBalls, usePredictions,
-│       │                  useChat, useAsk, useWicketAlerts, useSpokenCommentary, useNow
+│       │                  useSummaries, useChat, useAsk, useWicketAlerts, useSpokenCommentary, useNow
 │       ├── layouts/       AppLayout (header, navigation, footer), MatchLayout (one live connection for all match pages)
 │       ├── pages/         one file per route
 │       ├── services/      API and WebSocket URLs
@@ -141,6 +141,7 @@ See [`server/.env.example`](server/.env.example).
 | `DEMO_ADMIN_EMAIL` / `DEMO_ADMIN_PASSWORD` | no | Demo admin account, created or reset at startup when both are set |
 | `DEMO_FAN_EMAIL` / `DEMO_FAN_PASSWORD` | no | Demo fan account, created or reset at startup when both are set |
 | `SIMULATOR_ENABLED` | no | `false` turns the demo match simulator off (for extra instances), default `true` |
+| `REDIS_URL` | for 2+ instances | Redis that all instances share match events through, e.g. `redis://127.0.0.1:6379` (`rediss://` for TLS). Empty for a single instance |
 | `SIMULATOR_INTERVAL_MS` | no | Time between deliveries, default `2500` (the brief requires ≤ 3000) |
 | `AI_API_KEY` | for AI | API key of the AI provider. Without it (and `AI_MODEL`) chat messages are held, never published unchecked |
 | `AI_MODEL` | for AI | Model name at that provider, e.g. `gemini-3.5-flash-lite` |
@@ -150,6 +151,7 @@ See [`server/.env.example`](server/.env.example).
 | `AI_COMMENTARY_PER_MINUTE` | no | Most AI calls for commentary per minute, default `4` (`0` turns commentary off) |
 | `AI_COMMENTARY_PER_DAY` | no | Most AI calls for commentary per UTC day, default `250` |
 | `AI_ASK_PER_MINUTE` | no | Most AI calls for Ask answers per minute, across all fans, default `5` |
+| `AI_SUMMARY_PER_DAY` | no | Most AI calls for innings summaries per UTC day, default `60` |
 | `TRUST_PROXY_HOPS` | no | Proxies in front of the server, default `1`. Used for the client's address in the failed-login limit when no `CF-Connecting-IP` header arrives (on Render, Cloudflare's header is used); `0` when reached directly |
 | `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` | for wicket alerts | Web Push key pair, made once with `npx web-push generate-vapid-keys`. Without both, alerts are off and the app does not offer them. The private key is a secret |
 | `VAPID_SUBJECT` | no | Sender identity for the push services (URL or `mailto:`), default the live site's URL |
@@ -185,6 +187,36 @@ Render's 750 free hours a month cover exactly one service running all month (31 
 this is the only free service in the Render workspace. If Render restarts the service, the simulator
 resumes the match from the balls stored in MongoDB.
 
+### Two instances with Redis
+
+One instance bowls the match; any number of others serve the API and WebSocket fans.
+
+| Setting | Instance 1 | Instance 2 |
+| --- | --- | --- |
+| `MONGODB_URI`, `JWT_SECRET`, `REDIS_URL`, `CLIENT_ORIGIN` | same values | same values |
+| `SIMULATOR_ENABLED` | `true` | `false` |
+
+In the frontend, `VITE_WS_URLS` lists both backend URLs, comma separated: each fan's live connection
+picks one at random and moves to the other if it fails. `/api/status` shows the `relay` on each
+instance (Redis connected, other instances seen). On Render, put the second service in its own
+workspace: two always-on free services in one workspace would use up its 750 hours halfway through
+the month and take the live link down.
+
+To try it locally with a Redis on port 6379:
+
+```bash
+cd server
+PORT=4001 REDIS_URL=redis://127.0.0.1:6379 npm start
+PORT=4002 REDIS_URL=redis://127.0.0.1:6379 SIMULATOR_ENABLED=false npm start     # second terminal
+npm run loadtest -- --url ws://localhost:4001,ws://localhost:4002                # third terminal
+```
+
+Last run (27 Dec, one laptop, a ball every 0.4 s): 50 fans split between the two servers got balls
+15–34 in order with no duplicates, each within 33 ms, and 10 fans who dropped off caught up exactly
+on the other server. With Redis stopped for about 9 s mid-match, fans on both servers still got
+every ball in order; on the second server the slowest took 0.96 s. A browser whose server was
+stopped moved to the other one without missing a ball.
+
 ## Tests
 
 ```bash
@@ -192,9 +224,11 @@ cd server
 npm test
 ```
 
-267 tests in 13 files: the contract endpoints, auth and roles, the cricket rules and scoreboard, the
+288 tests in 15 files (292 with `REDIS_TEST_URL` set, as in CI, which repeats the two-instance tests
+on a real Redis): the contract endpoints, auth and roles, the cricket rules and scoreboard, the
 simulator, WebSocket replay and fan-out, predictions and scoring, rewards, chat with moderation and
-the rate limit, the AI checks for commentary and Ask, wicket alerts, reactions and `/api/status`.
+the rate limit, the AI checks for commentary and Ask, wicket alerts, reactions, innings
+summaries, the Redis relay and `/api/status`.
 CI runs them, and the client build, on every push.
 
 Tests never touch your real database: each test file starts its own in-memory MongoDB through
@@ -329,6 +363,21 @@ answers `503` "Ask the match is unavailable right now…".
 **Voice:** in browsers with speech recognition (Chrome, Edge, Safari) a mic button asks the question
 by voice and the answer is read aloud; "Listen" reads any answer.
 
+### Innings summary
+
+When an innings ends, the server calculates that innings' facts from the stored balls (score, top
+scorer, best bowling, highest partnership, boundaries, extras…) and:
+
+1. stores and sends a summary **our code** writes from them, so there is never a gap;
+2. asks the AI for a headline and exactly 3 highlights, checks them, and replaces the first one,
+   tagged "AI".
+
+The AI writes placeholders instead of numbers, as in Ask, and may not write a player's name either:
+names only come from the facts. Each highlight must use its own fact. A draft that fails is sent back
+with the reason, up to twice; after that our own summary stays. AI calls are made only while a fan is
+watching, at most `AI_SUMMARY_PER_DAY` (default 60); a summary written with nobody watching gets its
+AI version when the next fan opens the match.
+
 ### Turning the AI on
 
 The live app uses Google Gemini's free tier: `AI_MODEL=gemini-3.5-flash-lite` and
@@ -363,6 +412,7 @@ All responses are JSON. Errors always have the shape `{ "error": "message", "det
 | GET | `/api/matches` | — | `{ matches: [{ id, title, format, status, teams, latest: { seq, game, innings, battingTeam, score } }] }` |
 | GET | `/api/matches/:id` | — | `{ match, scoreboard, recentBalls }`. The scoreboard is rebuilt from the stored balls of the current game, once per new ball, and shared by every page load until the next one |
 | GET | `/api/matches/:id/balls?since=<seq>` | — | `{ balls: [...] }`: every stored ball with `seq > since`, ascending. `since` defaults to `0` |
+| GET | `/api/matches/:id/summaries` | — | `{ summaries: [{ matchId, game, innings, battingTeam, score, headline, highlights: [{ text, facts }], source: "ai" \| "template", createdAt }] }`: the last two finished innings, newest first, always 3 highlights |
 | POST | `/api/matches/:id/simulate` | Bearer, **admin** | `{ count?: 1–12 }` (default 1): bowls that many deliveries immediately → `201 { balls }` |
 | POST | `/api/matches/:id/predictions` | Bearer | `{ innings: 1\|2, over: 0–19, bucket: "0-5"\|"6-10"\|"11+" }` → `201 { prediction }`. `over` is 0-based like balls. `409` once any ball of that over has been bowled, or for a second prediction on the same over |
 | GET | `/api/matches/:id/predictions` | Bearer | `{ predictions: [...], next: { game, innings, over } \| null, record }`: your own predictions (newest first), the over to predict next, and your record `{ points, predictions, exact, close, streak, bestStreak, level: { id, name, at, next }, badges: [{ id, name, description, earned }] }` worked out from your scored predictions |
@@ -427,6 +477,7 @@ A ball looks like this (`over` is 0-based, so `over: 4, ball: 3` is 4.3; `runs` 
 - `{ "type": "chat", "message": { id, matchId, userId, name, text, createdAt } }` is sent when a chat message is published.
 - `{ "type": "commentary", "matchId", "game", "ballSeq": n, "text", "source": "ai" | "template" }` is sent when the commentary line for ball `ballSeq` has been stored. Ball messages already carry their template line (`commentary`, `commentarySource`), so this message normally brings the `ai` line that replaces it. It can arrive after the ball, or during a replay even before it, so the app keeps lines by `ballSeq`. An `ai` line is never replaced.
 - `{ "type": "reactions", "matchId", "counts": { "fire": n, "clap": n, "wow": n, "sad": n } }` is sent at most once a second, with the reactions fans tapped in that second (only the ones that were tapped).
+- `{ "type": "innings_summary", "summary": {…} }` is sent when an innings' summary has been stored: first ours, then the AI's (same shape as `/summaries`).
 - Only ball messages have a `seq`; every other message type has none.
 - Unknown match → HTTP 404 on the upgrade; missing `matchId` or invalid `since` → 400.
 
@@ -477,6 +528,8 @@ every change, and nothing was committed until it passed the checks listed below.
 | 27 Dec | Tidier score panel and a warmer light theme | Drafted the new score panel footer and the light colours | Looking at the live page, the score panel had become a stack of rows: score, chase, predictor with its explanation, reactions. I grouped it: the score on top, the chase strip, and one footer with the win predictor on the left and reactions on the right (stacked on a phone), with the explanation moved into an info icon. The light theme looked too plain white, so the page now has a soft lime and mint tint, and cards lift off it with a light green shadow | Theme check 10/10, reactions 12/12 and live screen 19/19 after the change; screenshots of every page in light mode with no console errors |
 | 27 Dec | While you were away | Drafted the missed-balls section and a browser check that cuts the connection | The replay already brought back every missed ball, but a fan who comes back only saw a short notice and had to work out what happened. Now the page says it plainly: "While you were away: 15 balls", the runs and wickets in that time, the score before and after, every missed ball as a chip and the latest six in words. It uses the balls the replay just delivered, so it needs nothing new from the server, and it stays until the fan dismisses it | Browser check 10/10: the connection cut for 9 s while balls were bowled, then on reconnect the section listed all 15 missed balls with the right score change, stayed while new balls arrived, and dismissed; offline 18/18 and background tab 15/15 still pass |
 | 27 Dec | Polish pass | Drafted the new boundary and wicket celebration and the styling changes | The FOUR, SIX and WICKET celebration covered the score with a blurred overlay for over a second, right when fans most want to see it. Now a soft sweep of colour crosses the panel and a pill pops in over the top row, and the score stays readable the whole time. I also gave the scoreboard a thin strip in the two teams' colours, gave cards in the dark theme a little depth so both themes look finished, made the prediction buckets lift on hover and glow when picked, lined up the batter and bowler tables with the striker clearly marked, and softened the tabs and the feed rows. No feature, route or data changed. The reduced-motion check caught that ball rows in the grouped feed still slid when a new ball arrived; they now only fade | Browser checks: a live SIX and WICKET caught mid-celebration on phone (dark) and laptop (light), and the pill never overlaps the score; reduced motion 5/5 after the fix; live screen 19/19, prediction card 16/16, navigation 24/24; build passes |
+| 27 Dec | Two server instances with Redis (G1) | Drafted the relay, the hub changes, the tests and the two-server load test | Redis pub/sub forgets messages, so it only carries the news and MongoDB stays the truth: a skipped seq, a lost connection or a silent channel makes the instance read the missing balls from the database. Relayed events get their own names so scoring, alerts and AI commentary run once, on the instance that bowls | 14 tests, the main ones against both a stand-in and a real Redis; two separate server processes with 50 fans split between them and fans reconnecting on the other server; Redis stopped mid-match and started again. The first run showed a ball 3 s late when Redis went away, so the relay now switches to MongoDB at once (under 1 s) |
+| 27 Dec | Innings summary (G2) | Drafted the summary service, its checks, the tests and the summary card | The same rule as Ask (the AI writes placeholders, the server fills in the numbers), plus a stricter one: the AI may not write a player's name either, so an innings can't be credited to the wrong player. Our own summary goes out first, so an AI failure never leaves a gap | 11 tests; real Gemini on five simulated innings (all five passed the checks, one needed a second draft). An earlier run had failed three drafts with broken JSON, so the reply limit was raised and the headline rule reworded; screenshots at 390 px and 1280 px |
 
 ### Where I didn't use AI
 

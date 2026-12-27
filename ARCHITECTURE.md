@@ -39,7 +39,7 @@ flowchart LR
 
 The REST API, WebSocket hub and simulator run in **one Node.js process** that shares one HTTP
 server and port. That keeps deployment simple (one persistent service) while the code stays split
-into separate modules. Scaling to more than one process is covered in section 11.
+into separate modules. It can also run as several instances that share events through Redis (section 7).
 
 ## 2. Responsibilities
 
@@ -111,6 +111,7 @@ protected request.
 | `balls` | `matchId`, `seq`, `game`, `innings`, `over` (0-based), `ball` (1–6), `battingTeam`, `bowlingTeam`, `batter`, `nonStriker`, `bowler`, `runs` (off the bat), `extras`, `extraType` (`wide` \| `noball` \| `bye` \| `legbye` \| null), `wicket`, `wicketType`, `dismissedBatter`, `freeHit`, `scoreAfter` {runs, wickets, legalBalls, overs, runRate, target, batters at the crease (striker first), bowler figures}, `commentary` (the line under the ball, only after it passed its checks; null until then), `commentarySource` (`ai` \| `template` \| null: an AI line may replace a template line, never the reverse), `createdAt` | **unique** `(matchId, seq)`: the database refuses a reused seq; `(matchId, game, seq)` for loading one game in order |
 | `predictions` | `matchId`, `userId`, `game` (set by the server), `innings`, `over` (0-based, like balls), `bucket` (`0-5` \| `6-10` \| `11+`), `status` (`pending` \| `scored` \| `void`), and, written only by the scorer: `points`, `actualRuns`, `actualBucket`, `scoredAt`; `createdAt` | **unique** `(matchId, userId, game, innings, over)`: one prediction per fan per over even under concurrent requests; `(matchId, status)` for the scorer and the leaderboard; TTL on `createdAt` (7 days) |
 | `alertsubscriptions` | `matchId`, `userId`, `endpoint` (the browser's push service URL), `keys` {`p256dh`, `auth`}, `lastAlertAt`, timestamps | **unique** `(matchId, endpoint)`: one subscription per device; `(matchId, lastAlertAt)` to find devices due an alert; `userId` for the 5-device limit; TTL on `updatedAt` (30 days, renewed on every visit) |
+| `inningssummaries` | `matchId`, `game`, `innings`, `battingTeam`, `score`, `headline`, `highlights` (exactly 3: `text` and the `facts` it was built from), `source` (`ai` \| `template`: an AI summary may replace ours, never the reverse), `createdAt` | **unique** `(matchId, game, innings)`: one per innings; TTL on `createdAt` (2 days) |
 | `chatmessages` | `matchId`, `userId`, `userName` (at the time of posting), `text` (≤ 280), `status` (`visible` \| `held` \| `rejected` \| `expired`), `moderation` {`source`: `blocklist` \| `ai`, `category`}, `createdAt` | `(matchId, status, createdAt)` for chat history; `(status, createdAt)` for the held-message retry; TTL on `createdAt` (3 days) |
 
 `ensureIndexes()` builds every model's indexes at startup, before the server accepts traffic, so the
@@ -330,6 +331,46 @@ sequenceDiagram
 - **iPhone.** Safari only allows Web Push for apps added to the Home Screen, so on an iPhone the
   card explains that step instead of a button that cannot work.
 
+### Several instances (G1)
+
+```mermaid
+flowchart LR
+    SIM[Simulator] -- 1. store ball --> DB[(MongoDB)]
+    subgraph A["Instance A (bowls)"]
+        SIM -- "2. ball" --> HA[Hub A]
+        SIM -- "2. ball" --> RA[Relay A]
+    end
+    RA -- 3. publish --> R[(Redis pub/sub)]
+    subgraph B["Instance B (serves fans)"]
+        RB[Relay B] -- 'remote_ball' --> HB[Hub B]
+    end
+    R --> RB
+    RB -. skipped seq, or Redis down .-> DB
+    HA --> FA[Fans on A]
+    HB --> FB[Fans on B]
+```
+
+`services/matchRelay.js` carries balls, and every other fan message (chat, reactions, leaderboard,
+commentary, summaries), between instances. It works in both directions, so chat posted on B reaches A.
+
+- **Redis carries the news, MongoDB is the truth.** Redis pub/sub keeps nothing: a message sent while an
+  instance is disconnected is gone. Every ball is stored before it is announced, so an instance that
+  sees a skipped `seq`, gets its subscription back, or hears nothing for 4 s reads the missing balls
+  from MongoDB. While Redis is down it asks once a second. Local fans never wait for Redis.
+- **Work is done once.** What arrives from Redis is emitted as `remote_ball` / `remote_broadcast`, which
+  only the hub listens to. Prediction scoring, wicket alerts, AI commentary and summaries listen to
+  `ball`, so they run only on the instance that bowled it.
+- **Any instance can serve any fan.** Replay reads MongoDB, so a fan can leave A with `seq` 40 and
+  continue on B from 41. The client picks a server at random (`VITE_WS_URLS`) and tries the next one
+  when a connection fails.
+- **Audience.** Instances share their fan counts (on change, and every 10 s); one that stops reporting
+  is forgotten after 30 s. The total decides whether AI commentary runs.
+- **What an outage does cost:** chat and reactions sent while Redis is down reach only fans on the
+  sender's instance until they reload; chat is stored, so it is in the history.
+- **Not shared yet:** the chat, Ask, reaction and login limits are counted per instance, so with two a
+  fan could use both and get twice the limit. A counter in Redis is the fix. Only one instance may
+  bowl; if it stops, the match pauses until it restarts (section 11 describes a lease).
+
 ### Protecting the server
 
 - **Slow consumers.** If more than 1 MB is waiting unsent in a fan's socket, the hub disconnects that
@@ -470,8 +511,8 @@ flowchart TD
   messages moderation then rejects. Otherwise a fan could send unlimited abusive messages (each one
   "free" because it was rejected) and use the server to flood the AI provider. The limiter is a
   sliding window per user, held in memory: checking and recording happen in one synchronous step,
-  so 10 simultaneous requests let exactly 5 through (tested). With several instances (G1) it would
-  move to Redis.
+  so 10 simultaneous requests let exactly 5 through (tested). With several instances each counts on
+  its own; a shared limit needs a Redis counter (section 7).
 - **Two moderation layers.** A short local word list rejects unambiguous abuse (English and Hindi
   written in Latin letters) instantly and for free, and keeps working when the AI is down. The AI
   judges everything else in context: banter about a player's form is fine, insulting a person is not.
@@ -597,12 +638,27 @@ question, and the same question about the same ball is answered once for everyon
 and a global cap (`AI_ASK_PER_MINUTE`) keep the provider within its quota; beyond that fans get a
 `429` "busy" instead of a slow server. The first limit hit is the provider quota for *different*
 questions. The fixes are a paid tier, or answering the most common questions straight from the facts
-without an AI call. The limits and the cache live in memory: with several instances (G1) they move
-to Redis.
+without an AI call. The limits and the cache live in memory, one per instance; sharing them needs Redis.
+
+### Innings summary
+
+`services/inningsSummary.service.js` listens for the ball that ends an innings and works in the
+background, one summary at a time:
+
+1. Rebuild the scoreboard from the stored balls and keep that innings' facts from the Ask fact sheet.
+2. Store and send a summary our code writes from them (`source: "template"`).
+3. If a fan is watching and the budget allows, ask the AI for a headline and 3 highlights in
+   placeholders, and check them: the Ask checks (no own numbers, only known facts, no unknown names),
+   no player name written by the AI, exactly 3 highlights, each with its own fact. Up to 3 drafts.
+4. Replace the stored one only where `source` is still `template`, then send it.
+
+At startup the last finished innings gets a summary if the server missed its end (a deploy at that
+moment). Remaining risk: the checks prove every number and name, not the tone of the words between
+them, which is why the prompt keeps each highlight to introducing one fact.
 
 ## 11. Scaling strategy
 
-Today everything runs in one Node process on Render's free plan (0.1 CPU, 512 MB RAM) with Atlas's
+Today the live link runs one Node process on Render's free plan (0.1 CPU, 512 MB RAM) with Atlas's
 free cluster. That is enough for the demo and for the challenge's 50-fan test. This section says what
 was measured, what gives out first as the audience grows, and how each part would scale to 100,000
 fans.
@@ -641,6 +697,7 @@ fans.
 
 - **Seq and store-before-emit**: any instance can replay any fan from MongoDB, so fans do not need to
   return to the same server.
+- **Several instances through Redis** (G1, section 7): built and tested with two; the live link runs one.
 - **Bounded per-fan cost**: slow consumers are disconnected instead of buffered for (section 7), and
   reconnects are spread out with random back-off.
 - **Page loads**: the scoreboard is built once per new ball and shared by every request until the
@@ -718,7 +775,7 @@ flowchart LR
 
 | Decision | Why | Cost |
 | --- | --- | --- |
-| One Node process for API + WebSocket + simulator | Simple to deploy and reason about | A single instance is a single point of failure until G1 (Redis) is added |
+| One Node process for API + WebSocket + simulator | Simple to deploy and reason about | The instance that bowls is a single point of failure for new balls; extra instances (section 7) keep serving fans, chat and replay |
 | Node's built-in `--env-file` instead of `dotenv` | One fewer dependency | Requires Node 22+ |
 | `mongodb-memory-server` for tests | Tests run anywhere without a shared database and never touch real data | First run downloads a MongoDB binary |
 | Role looked up from MongoDB on every authenticated request | Role changes and deletions apply instantly; the token never carries authority | One indexed `findById` per request |
@@ -733,7 +790,8 @@ flowchart LR
 | Prediction lock read from the newest stored ball, not from a timer | The lock follows the real match, and store-before-announce makes it fair: no fan can see an over start and still predict it | One small indexed read per prediction |
 | Leaderboard aggregated from stored predictions after each over and on each request | Always exactly what the stored predictions add up to; nothing to drift | Cost grows with the number of predictions; running totals are the fix at scale (section 8) |
 | Chat messages held, not published, when the AI cannot moderate | Nothing unmoderated ever reaches other fans | Chat pauses during an AI outage; held messages expire after 10 minutes |
-| Chat rate limit kept in memory | Exact and race-free in one process; no extra service | Resets on restart; needs Redis once there are several instances |
+| Chat rate limit kept in memory | Exact and race-free in one process; no extra service | Resets on restart; counted per instance when there are several |
+| Redis pub/sub with MongoDB as the fallback, instead of Redis Streams | The balls are already stored in order in MongoDB, so a second durable log would only duplicate them | After a lost message a fan on another instance gets the ball about a second late |
 | Ask answers written with placeholders the server fills in | The AI cannot put a wrong number in front of a fan, even if it misreads the facts or is talked round | A question that needs arithmetic not already in the facts is refused; a small model sometimes needs its second try |
 | Commentary checked with simple rules (numbers, names, wicket and boundary words) | Catches the inventions that matter without a second AI call | Can reject a harmless line (e.g. "four" used in another sense); that ball gets a template line |
 | A template line with every ball, replaced by the AI line when it arrives | Every ball has commentary the moment it lands, even with no key, no quota or nobody watching; it is labelled, never passed off as AI | Fans briefly see the plainer line before the AI one fades in; template lines repeat their phrasing more than an AI would |
