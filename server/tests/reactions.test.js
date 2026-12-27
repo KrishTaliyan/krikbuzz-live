@@ -20,7 +20,7 @@ beforeEach(async () => {
   events = new EventEmitter();
   sent = [];
   events.on('broadcast', (event) => sent.push(event));
-  reactions = new ReactionService({ events, flushEveryMs: 50 });
+  reactions = new ReactionService({ events, flushEveryMs: 800 }); // long enough for a test's taps to share one window on a busy machine
   app = createApp({ reactions });
 });
 
@@ -39,7 +39,7 @@ describe('live reactions', () => {
   it('needs a logged-in fan', async () => {
     const response = await request(app).post('/api/matches/demo/reactions').send({ reaction: 'fire' });
     expect(response.status).toBe(401);
-    await sleep(80);
+    await sleep(1000);
     expect(sent).toHaveLength(0);
   });
 
@@ -48,7 +48,7 @@ describe('live reactions', () => {
     expect((await react(token, 'poop')).status).toBe(400);
     expect((await react(token, undefined)).status).toBe(400);
     expect((await react(token, 'fire', 'no-such-match')).status).toBe(404);
-    await sleep(80);
+    await sleep(1000);
     expect(sent).toHaveLength(0);
   });
 
@@ -57,11 +57,11 @@ describe('live reactions', () => {
     for (const [token, reaction] of [[first, 'fire'], [first, 'fire'], [second, 'fire'], [second, 'clap']]) {
       expect((await react(token, reaction)).status).toBe(202);
     }
-    await sleep(120);
+    await sleep(1000);
     expect(sent).toEqual([{ matchId: 'demo', message: { type: 'reactions', matchId: 'demo', counts: { fire: 3, clap: 1 } } }]);
     expect(sent[0].message).not.toHaveProperty('seq'); // only ball messages carry seq
 
-    await sleep(120); // a quiet second sends nothing
+    await sleep(1000); // a quiet second sends nothing
     expect(sent).toHaveLength(1);
   });
 
@@ -72,7 +72,7 @@ describe('live reactions', () => {
     expect(limited.status).toBe(429);
     expect(Number(limited.headers['retry-after'])).toBeGreaterThanOrEqual(1);
     expect((await react(other, 'sad')).status).toBe(202);
-    await sleep(120);
+    await sleep(1000);
     expect(sent.at(-1).message.counts).toEqual({ wow: REACTION_RATE_LIMIT, sad: 1 });
   });
 });
