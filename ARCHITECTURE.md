@@ -254,13 +254,16 @@ drained). Breaking the dedupe, the buffering or the register-first order each ma
    random factor between 0.5 and 1 so that thousands of fans who dropped together do not reconnect
    together. It waits for the browser's `online` event when the device is offline, and reconnects
    straight away when a suspended phone tab becomes visible again. Every attempt uses the latest
-   `lastSeq`, and after the replay the screen shows "Back online · caught up on N missed balls".
+   `lastSeq`, and after the replay the screen shows "Back online · caught up on N missed balls" and
+   a "While you were away" section (`components/match/MissedBalls.jsx`): every missed ball as a
+   chip, the latest six in words, and the score before and after. It is built from the balls the
+   replay just delivered (the replay's `lastSeq` and count), so it needs nothing extra from the server.
 5. **Celebrate only live moments.** FOUR/SIX/WICKET animations and screen-reader announcements fire
    only for balls with `seq` after the replay's `lastSeq`, never for balls caught up after a reconnect.
 6. **Pause in the background.** A tab that has been in the background for a minute closes its
    connection (the badge says "Paused"), and so does a tab opened in the background. A connected tab
-   costs the server about 1.5 MB of outbound traffic an hour (a ~740-byte ball message every 2.5 s
-   plus its commentary line), which counts against Render's 5 GB monthly allowance, and it counts as
+   costs the server about 1.5 MB of outbound traffic an hour (a ~780-byte ball message every 2.5 s,
+   which includes the ball's template line, plus the AI line when it arrives), which counts against Render's 5 GB monthly allowance, and it counts as
    a viewer for the AI commentary budget. Coming back reconnects at once with the last seq: the replay
    fills the gap, and chat, the leaderboard and predictions reload as after any reconnect. A short
    switch to another tab (under a minute) changes nothing.
@@ -274,6 +277,15 @@ drained). Breaking the dedupe, the buffering or the register-first order each ma
    connection comes back, the socket replays every ball since the saved one and the full scorecard
    is fetched again. Each deploy installs a new service worker, which downloads the new files and
    deletes the old ones; the app is also installable (manifest and icons).
+8. **Match insights, worked out on the device.** The score chart reads the current game's balls once
+   from the existing `GET /balls?since=` endpoint (`hooks/useGameBalls.js`) and then adds live balls,
+   so it never needs a new API and always matches the scorecard. The win predictor
+   (`utils/winPredictor.js`) is a small formula on each ball's `scoreAfter`, not an AI call: expected
+   runs still to come from balls left and wickets in hand, and a logistic curve of that against the
+   runs needed. Its six numbers were fitted to 1,500 games played by the server's own simulator
+   (about 110,000 match states); on those games, when it says 70–80% the batting side won 75% of the
+   time. It costs the server nothing, because every fan's device works it out from the ball it
+   already has. Audio commentary uses the browser's own speech, also at no server or AI cost.
 
 ### Wicket alerts (Web Push)
 

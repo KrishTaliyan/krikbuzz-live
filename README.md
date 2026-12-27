@@ -7,8 +7,8 @@ ball-by-ball feed, predict the runs in the next over, compete on a leaderboard, 
 and ask an AI assistant questions about the match. An always-running demo match (`demo`) is driven by
 a built-in ball simulator, so the app never depends on an external cricket API.
 
-> Status: in active development for the India AI Open Round 2 build (21–27 Dec).
-> The feature table below is kept honest: only items marked ✅ are implemented and tested.
+> Built for the India AI Open Round 2 (21–27 Dec). The feature table below is kept honest: only items
+> marked ✅ are implemented and tested; G1 and G2 were not built.
 
 ## Live links
 
@@ -49,7 +49,7 @@ continues from the balls stored in MongoDB.
 | M4 | Over predictions and leaderboard: a "Predict the next over" card on the live screen (runs bucket `0-5`, `6-10` or `11+`: choose one, then lock it in with one button), with its own Predictions page listing the fan's picks and results, locked from the over's first ball, one per fan per over (unique index in MongoDB), scored automatically from the stored balls when the over ends (10 right bucket, 3 neighbouring bucket), your result shown live, and a leaderboard page added up from stored predictions that updates over the WebSocket after every over | ✅ Done |
 | Extra | Rewards: levels (Rookie to Legend), a streak of scoring picks, 7 badges, and a celebration with confetti when your prediction scores, a badge is earned or you reach a new level. All worked out on the server from the stored, scored predictions | ✅ Done (6 server tests; a browser run on a production build: a fan predicted, the over was scored, the celebration and badge appeared, and the profile and leaderboard showed level, streak and badges) |
 | M5 | Fan chat: a Fan Zone page with avatars, names, times and the live status, logged-in fans only, stored in MongoDB and sent to every fan over the WebSocket; 5 messages per fan per 10 s (checked before moderation, so rejected messages count too); a local word list then AI moderation, abusive messages → 422; if the AI cannot check a message it is held and published only after a later check approves it | ✅ Done (live on Gemini 3.5 Flash-Lite, checked on the live link on 25 Dec, see [Chat moderation](#chat-moderation)) |
-| M6 | AI commentary: one line per ball, written in the background (never delays the feed), checked against that ball's stored facts, saved on the ball and sent as a separate `commentary` message; when the AI cannot write one, a plain line is built from the same ball data and shown without the AI tag. "Ask the match": answers from facts the server calculates from MongoDB, the AI writes placeholders instead of numbers, unanswerable questions are refused, each answer shows the facts it used | ✅ Done (live on Gemini 3.5 Flash-Lite, checked on the live link on 25 Dec, see [AI features](#ai-features)) |
+| M6 | AI commentary: one line per ball, written in the background (never delays the feed), checked against that ball's stored facts, saved on the ball and sent as a separate `commentary` message. Every ball arrives with a plain line our code builds from the same ball data (shown without the AI tag), and the AI line replaces it a few seconds later; if the AI cannot write one, the plain line stays. "Ask the match": answers from facts the server calculates from MongoDB, the AI writes placeholders instead of numbers, unanswerable questions are refused, each answer shows the facts it used | ✅ Done (live on Gemini 3.5 Flash-Lite, checked on the live link on 25 Dec, see [AI features](#ai-features)) |
 | Bonus | Voice "Ask the match": ask with the microphone, hear the answer read aloud (browsers with speech support: Chrome, Edge, Safari) | ✅ Done (checked in a headless browser with the speech APIs stubbed; needs a real microphone to try by hand) |
 | Bonus | Offline scorecard (PWA): installable app; with no connection it opens from the phone and shows the last scorecard it saved, with the time it was saved, then catches up by itself when back online | ✅ Done (checked in a headless browser on a production build with both servers stopped: opens offline, saved scorecard and notice, catches up with no gaps; the browser reports it installable) |
 | Bonus | Wicket alerts (Web Push): a logged-in fan can turn on alerts for the match; when a wicket falls the phone shows a notification with the score and the wicket line, even with the app closed, at most one every 10 minutes per device | ✅ Done (checked on the live link on 26 Dec, and in a headless browser on a production build: subscribed through the browser's real push service, a wicket fell, the server sent the alert and the notification appeared; turning off stopped them). On iPhone, Apple only allows it after adding the app to the Home Screen, and the card says so |
@@ -67,12 +67,13 @@ continues from the balls stored in MongoDB.
 │   └── src/
 │       ├── components/    shared UI; match/ holds the live match screen parts
 │       ├── context/       signed-in user
-│       ├── hooks/         useAuth, useLiveMatch (WebSocket + reconnect), usePredictions, useChat, useAsk, useWicketAlerts
-│       ├── layouts/       header, navigation, footer
+│       ├── hooks/         useAuth, useLiveMatch (WebSocket + reconnect), useMatch, useGameBalls, usePredictions,
+│       │                  useChat, useAsk, useWicketAlerts, useSpokenCommentary, useNow
+│       ├── layouts/       AppLayout (header, navigation, footer), MatchLayout (one live connection for all match pages)
 │       ├── pages/         one file per route
 │       ├── services/      API and WebSocket URLs
 │       ├── serviceWorker.js  offline support and wicket alert notifications; vite.config.js turns it into /sw.js with each build's files
-│       └── utils/         cricket formatting, team colours, which over to predict
+│       └── utils/         cricket formatting, team colours, which over to predict, commentary, win predictor
 ├── server/            Express API, WebSocket hub, ball simulator
 │   ├── src/
 │   │   ├── config/        environment config and database connection
@@ -190,6 +191,11 @@ resumes the match from the balls stored in MongoDB.
 cd server
 npm test
 ```
+
+267 tests in 13 files: the contract endpoints, auth and roles, the cricket rules and scoreboard, the
+simulator, WebSocket replay and fan-out, predictions and scoring, rewards, chat with moderation and
+the rate limit, the AI checks for commentary and Ask, wicket alerts, reactions and `/api/status`.
+CI runs them, and the client build, on every push.
 
 Tests never touch your real database: each test file starts its own in-memory MongoDB through
 `mongodb-memory-server` (the first run downloads a MongoDB binary, so it is slower).
@@ -335,7 +341,8 @@ limit), Gemini 4 Helium took 11–30 s, Gemini 3.1 Flash-Lite often broke its JS
 Flash-Lite with a low reasoning level passed: all 30 commentary lines passed the checks, the
 brief's five example questions were answered from the facts, the toss, the winner and a prompt
 injection were refused, and calls took about 1.5 s (3 s at most).
- The server logs which provider and model it uses at startup, and
+
+The server logs which provider and model it uses at startup, and
 `GET /api/status` shows whether the AI is available, the last failed AI request (short reason and
 time), its commentary calls today, and how many lines the AI and the fallback have written since
 the server started. Each failed request is also logged with the provider's own error text, so the
@@ -389,7 +396,8 @@ A ball looks like this (`over` is 0-based, so `over: 4, ball: 3` is 4.3; `runs` 
     ],
     "bowler": { "name": "Neel Mukherjee", "overs": "0.3", "runs": 7, "wickets": 0 }
   },
-  "commentary": null, "commentarySource": null, "createdAt": "2026-12-23T08:00:00.000Z"
+  "commentary": "FOUR! Ishaan Rao finds the boundary off Neel Mukherjee. Now on 22 off 14 balls.", "commentarySource": "template",
+  "createdAt": "2026-12-23T08:00:00.000Z"
 }
 ```
 
@@ -421,8 +429,6 @@ A ball looks like this (`over` is 0-based, so `over: 4, ball: 3` is 4.3; `runs` 
 - `{ "type": "reactions", "matchId", "counts": { "fire": n, "clap": n, "wow": n, "sad": n } }` is sent at most once a second, with the reactions fans tapped in that second (only the ones that were tapped).
 - Only ball messages have a `seq`; every other message type has none.
 - Unknown match → HTTP 404 on the upgrade; missing `matchId` or invalid `since` → 400.
-
-More endpoints are added to this table as they are implemented.
 
 ## AI usage log
 
@@ -482,6 +488,6 @@ every change, and nothing was committed until it passed the checks listed below.
   (bandwidth against the free 5 GB), the GitHub CI results, and the uptime alert emails. I switched
   Render to deploy only after the CI checks pass.
 - **Product decisions.** The AI commentary was my call: I didn't want fixed, predefined lines between
-  balls, so the app writes commentary with the AI and keeps template lines only as a labelled
-  fallback. I also decided against adding more matches before submission, because the brief scores
+  balls, so the app writes commentary with the AI. Our own labelled line shows the moment a ball
+  lands, so no ball is ever bare, and the AI line takes its place a few seconds later. I also decided against adding more matches before submission, because the brief scores
   one live match and every extra simulator would use the free database and AI quotas.
