@@ -1,6 +1,7 @@
-// Fallback commentary written by our own code from the ball data. Used only when an AI line is
-// not possible for a ball: the AI is not configured, down or over its budget, nobody is watching,
-// or the AI's line failed its checks. These lines are stored with commentarySource 'template' and
+// Commentary written by our own code from the ball data. Every ball is stored and sent with one,
+// so fans see a line straight away; the AI line replaces it a few seconds later, and it stays when
+// an AI line is not possible (the AI is not configured, down or over its budget, nobody is watching,
+// or the AI's line failed its checks). These lines are stored with commentarySource 'template' and
 // shown without the "AI" tag, so they are never passed off as AI.
 //
 // They only use the ball's stored facts, and the tests run every one of them through the same

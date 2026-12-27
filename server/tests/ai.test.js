@@ -571,7 +571,7 @@ describe('commentator', () => {
     const balls = await bowl(5);
     expect(Date.now() - started).toBeLessThan(2000);
     expect(balls).toHaveLength(5);
-    expect(await Ball.countDocuments({ commentary: null })).toBe(5);
+    expect(await Ball.countDocuments({ commentarySource: 'ai' })).toBe(0); // the AI has not answered yet
     await waitFor(() => release);
     llm.respond = safeLines;
     release();
@@ -608,35 +608,45 @@ describe('commentator', () => {
     expect(commentator.status()).toMatchObject({ callsToday: 1, aiLines: 1 });
   });
 
-  it('after the daily cap, balls get template lines', async () => {
+  it('after the daily cap, balls keep their template lines', async () => {
     startCommentator({ perDay: 1 });
     await bowl(1);
     await waitFor(() => sent.length === 1);
     await bowl(3);
-    await waitFor(() => sent.length === 4);
+    await commentator.idle();
     expect(llm.complete).toHaveBeenCalledTimes(1);
-    expect(sources()).toEqual(['ai', 'template', 'template', 'template']);
-    expect(commentator.status()).toMatchObject({ overBudget: 3, aiLines: 1, templateLines: 3 });
+    expect(sources()).toEqual(['ai']); // the template lines went out with their balls
+    expect(await storedSources()).toEqual(['ai', 'template', 'template', 'template']);
+    expect(commentator.status()).toMatchObject({ overBudget: 3, aiLines: 1, templateLines: 0 });
   });
 
-  it('only calls the AI while someone is watching; unwatched balls get template lines', async () => {
+  it('only calls the AI while someone is watching; unwatched balls keep their template lines', async () => {
     startCommentator({ viewerCount: () => 0 });
     const balls = await bowl(3);
-    await waitFor(() => sent.length === 3);
+    await commentator.idle();
     expect(llm.complete).not.toHaveBeenCalled();
-    expect(sources()).toEqual(['template', 'template', 'template']);
-    // Template lines are saved in parallel, so they can arrive in any order: match each to its ball.
+    expect(sent).toHaveLength(0);
     for (const ball of balls) {
-      expect(sent.find(({ message }) => message.ballSeq === ball.seq).message.text).toBe(templateLine(ball, DEMO_MATCH));
+      expect(await Ball.findOne({ seq: ball.seq }).lean()).toMatchObject({ commentary: templateLine(ball, DEMO_MATCH), commentarySource: 'template' });
     }
     expect(commentator.status().noViewers).toBe(3);
+  });
+
+  it('writes the template line for a ball that arrives without one', async () => {
+    const [delivered] = await bowl(1); // bowled before the commentator listens
+    await Ball.updateOne({ seq: delivered.seq }, { $set: { commentary: null, commentarySource: null } });
+    startCommentator({ viewerCount: () => 0 });
+    events.emit('ball', { ...delivered, commentary: null, commentarySource: null });
+    await waitFor(() => sent.length === 1);
+    expect(sent[0].message).toMatchObject({ ballSeq: delivered.seq, source: 'template', text: templateLine(delivered, DEMO_MATCH) });
+    expect(commentator.status().templateLines).toBe(1);
   });
 
   it('falls back to template lines when the AI is unavailable or not configured', async () => {
     llm.down = true;
     startCommentator();
     await bowl(2);
-    await waitFor(() => sent.length === 2);
+    await commentator.idle();
     expect(llm.complete).not.toHaveBeenCalled();
     expect(await storedSources()).toEqual(['template', 'template']);
 
@@ -645,32 +655,36 @@ describe('commentator', () => {
     llm.configured = false;
     startCommentator();
     await bowl(1);
-    await waitFor(() => sent.length === 3);
+    await commentator.idle();
     expect(llm.complete).not.toHaveBeenCalled();
-    expect(commentator.status()).toMatchObject({ aiEnabled: false, templateLines: 1 });
+    expect(sent).toHaveLength(0);
+    expect(await storedSources()).toEqual(['template', 'template', 'template']);
+    expect(commentator.status()).toMatchObject({ aiEnabled: false, aiUnavailable: 1 });
   });
 
   it('never throws into the ball event, even when a template line cannot be built', async () => {
     llm.configured = false;
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     startCommentator();
-    const [delivered] = await bowl(1);
-    await waitFor(() => sent.length === 1);
-    // A ball of a match the server does not know: building its line fails, but only in the background.
-    expect(() => events.emit('ball', { ...delivered, matchId: 'no-such-match', seq: delivered.seq + 1 })).not.toThrow();
+    await bowl(1);
+    // A ball without a line, of a match the server does not know: building its line fails, but only
+    // in the background.
+    const stray = { ...(await bowl(1))[0], matchId: 'no-such-match', commentary: null, commentarySource: null };
+    expect(() => events.emit('ball', stray)).not.toThrow();
     await commentator.idle();
     expect(warn).toHaveBeenCalledWith(expect.stringContaining('template line not saved'), expect.anything());
-    expect(sent).toHaveLength(1);
+    expect(sent).toHaveLength(0);
     warn.mockRestore();
   });
 
-  it('never shows an AI line that fails a check: the ball gets its template line instead', async () => {
+  it('never shows an AI line that fails a check: the ball keeps its template line', async () => {
     llm.respond = ({ user }) => JSON.stringify({ lines: [{ seq: Number(user.match(/seq (\d+)/)[1]), text: 'Huge SIX into the stands, 250 up!' }] });
     startCommentator();
     const [delivered] = await bowl(1);
-    await waitFor(() => sent.length === 1);
-    expect(commentator.status().rejected).toBe(1);
-    expect(sent[0].message).toMatchObject({ source: 'template', text: templateLine(delivered, DEMO_MATCH) });
+    await waitFor(() => commentator.status().rejected === 1);
+    await commentator.idle();
+    expect(sent).toHaveLength(0);
+    expect(await Ball.findOne({ seq: delivered.seq }).lean()).toMatchObject({ commentary: templateLine(delivered, DEMO_MATCH), commentarySource: 'template' });
     expect(JSON.stringify(await Ball.find().lean())).not.toContain('250 up');
   });
 
@@ -678,22 +692,23 @@ describe('commentator', () => {
     llm.respond = () => 'Sorry, I cannot help with that.';
     startCommentator();
     await bowl(2);
-    await waitFor(() => sent.length === 2);
-    expect(sources()).toEqual(['template', 'template']);
-    expect(commentator.status().failed).toBeGreaterThanOrEqual(1);
+    await waitFor(() => commentator.status().failed === 2);
+    await commentator.idle();
+    expect(sent).toHaveLength(0);
+    expect(await storedSources()).toEqual(['template', 'template']);
   });
 
   it('when a fan arrives, AI lines replace the template lines of balls bowled just before (once a minute)', async () => {
     let watching = 0;
     startCommentator({ viewerCount: () => watching });
     const earlier = await bowl(3);
-    await waitFor(() => sent.length === 3);
-    expect(sources()).toEqual(['template', 'template', 'template']);
+    await commentator.idle();
+    expect(await storedSources()).toEqual(['template', 'template', 'template']);
 
     watching = 1;
     events.emit('fan_joined', { matchId: 'demo' });
-    await waitFor(() => sent.length === 6);
-    expect(sent.slice(3).map(({ message }) => [message.ballSeq, message.source])).toEqual(earlier.map((ball) => [ball.seq, 'ai']));
+    await waitFor(() => sent.length === 3);
+    expect(sent.map(({ message }) => [message.ballSeq, message.source])).toEqual(earlier.map((ball) => [ball.seq, 'ai']));
     expect(llm.complete).toHaveBeenCalledTimes(1); // one call for all three
     expect(await storedSources()).toEqual(['ai', 'ai', 'ai']);
 
@@ -704,6 +719,7 @@ describe('commentator', () => {
 
   it('never lets a template line replace an AI line', async () => {
     const [delivered] = await bowl(1);
+    await Ball.updateOne({ seq: delivered.seq }, { $set: { commentary: null, commentarySource: null } });
     expect(await saveCommentaryOnBall(delivered, 'Template first', 'template')).toBe(true);
     expect(await saveCommentaryOnBall(delivered, 'Second template', 'template')).toBe(false);
     expect(await saveCommentaryOnBall(delivered, 'AI line', 'ai')).toBe(true);

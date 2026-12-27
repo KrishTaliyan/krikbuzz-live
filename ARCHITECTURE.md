@@ -495,16 +495,16 @@ sequenceDiagram
     participant H as WebSocket hub
     participant C as Commentator
     participant AI as LLM provider
-    S->>DB: store ball (seq n)
-    S->>H: 'ball' event → every fan gets the ball
+    S->>DB: store ball (seq n) with its template line
+    S->>H: 'ball' event → every fan gets the ball and its template line
     S->>C: same event → queued, returns at once
     Note over C: waits for its budget; balls that<br/>arrive meanwhile join the same call
     C->>AI: facts of the queued balls
     AI-->>C: one line per ball (JSON)
     C->>C: check each line against its ball's facts
-    C->>DB: save line on ball n (only if it has no AI line)
+    C->>DB: AI line replaces the template line on ball n (only if it has no AI line)
     C->>H: { type: 'commentary', ballSeq: n, text, source: 'ai' }
-    Note over C,H: AI unavailable, over budget, nobody watching<br/>or a failed check → a template line instead
+    Note over C,H: AI unavailable, over budget, nobody watching<br/>or a failed check → the ball keeps its template line
 ```
 
 - **Separate from the feed.** The commentator listens to the same event as the hub but only queues
@@ -517,18 +517,22 @@ sequenceDiagram
   every name must be a player on that ball or a team (another real player, or an unknown name in the
   middle of a sentence, fails); no wicket words on a ball without a wicket, and the right kind of
   dismissal on a wicket; "six", "four" and "boundary" only on such balls. A failing line is never
-  shown; it is counted in `/api/status` and the ball gets a template line instead.
+  shown; it is counted in `/api/status` and the ball keeps its template line.
 - **Budget**: calls only while at least one fan is connected, evenly spaced
   (`AI_COMMENTARY_PER_MINUTE`, default 4: at 24 balls a minute each call covers about 6 balls) and
   capped per day (`AI_COMMENTARY_PER_DAY`, default 250). When a fan connects, up to 6 balls from
   the previous 2 minutes are commented too (at most once a minute).
-- **Failure**: the server writes the line itself (`commentaryTemplates.js`): a few phrasings per
+- **Template line first, AI line after**: AI lines come in batches 3 to 17 s after their ball, so
+  the simulator stores every ball with a line written by our code (`commentaryTemplates.js`) and it
+  goes out inside the ball message: fans never see a ball without commentary. A few phrasings per
   kind of ball (wicket by type, six, four, dot, extras), plus the context that matters (a fifty or
   hundred, the chase at the end of an over or after a wicket, the result on the last ball), filled
-  only from that ball's stored data. It is stored and sent with `source: 'template'` and shown
-  without the "AI" tag. The database write enforces the order: a template is only written to a ball
-  with no line, an AI line to a ball without an AI line, so a late template can never overwrite an AI
-  line. The ball and its factual description are already with fans either way.
+  only from that ball's stored data. It is stored with `source: 'template'` and shown without the
+  "AI" tag. If the line cannot be built, the ball is still stored and sent (and the commentator
+  writes the template line later). The AI line, when it passes its checks, replaces it and fades in
+  with its "AI" tag. The database write enforces the order: an AI line only goes to a ball without
+  an AI line, a template only to a ball with no line, so a late template can never overwrite an AI line.
+- **Failure**: the ball keeps its template line; nothing else changes for fans.
 
 ### Ask the match
 
@@ -715,7 +719,7 @@ flowchart LR
 | Chat rate limit kept in memory | Exact and race-free in one process; no extra service | Resets on restart; needs Redis once there are several instances |
 | Ask answers written with placeholders the server fills in | The AI cannot put a wrong number in front of a fan, even if it misreads the facts or is talked round | A question that needs arithmetic not already in the facts is refused; a small model sometimes needs its second try |
 | Commentary checked with simple rules (numbers, names, wicket and boundary words) | Catches the inventions that matter without a second AI call | Can reject a harmless line (e.g. "four" used in another sense); that ball gets a template line |
-| Template commentary when the AI cannot write a line | Every ball has commentary even with no key, no quota or nobody watching; it is labelled, never passed off as AI | Template lines repeat their phrasing more than an AI would |
+| A template line with every ball, replaced by the AI line when it arrives | Every ball has commentary the moment it lands, even with no key, no quota or nobody watching; it is labelled, never passed off as AI | Fans briefly see the plainer line before the AI one fades in; template lines repeat their phrasing more than an AI would |
 | Commentary only while fans watch, within per-minute and per-day budgets | Fits free-tier quotas and leaves room for moderation and Ask | Balls bowled with nobody watching (beyond the 2-minute catch-up) keep their template line |
 | Gemini 3.5 Flash-Lite with a low reasoning level | Free, about 1.5 s a reply, and it passed our own checks when four models were compared | A free tier: about 15 calls a minute and 500 a day shared by moderation, commentary and Ask; Google may use free-tier prompts (match facts, fan questions, chat messages being moderated) to improve its products |
 | Ask works without logging in, with one small shared quota | The contract does not require a token for Ask | Fans who are not logged in compete for 10 questions a minute |

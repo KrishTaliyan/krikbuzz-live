@@ -52,9 +52,9 @@ const ballSchema = new mongoose.Schema(
     freeHit: { type: Boolean, default: false },
     // Innings state right after this ball, so a client can show the score from any single ball.
     scoreAfter: { type: scoreAfterSchema, required: true },
-    // One line of commentary, filled in after the ball was sent, without blocking the feed:
-    // 'ai' = written by the AI and checked against the ball's facts; 'template' = written by our code
-    // from the same facts when an AI line was not possible (see services/commentary.service.js).
+    // One line of commentary. 'template' = written by our code from the ball's facts, stored with the
+    // ball; 'ai' = written by the AI a few seconds later, checked against the same facts, and put in
+    // place of the template line without blocking the feed (see services/commentary.service.js).
     commentary: { type: String, default: null },
     commentarySource: { type: String, enum: ['ai', 'template', null], default: null },
   },

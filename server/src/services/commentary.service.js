@@ -1,12 +1,14 @@
 // AI commentary: one short line per ball, written in the background so it can never slow down
 // or block the live feed.
 //
-//   ball stored and sent to fans → 'ball' event → queued here (nothing else happens in that call)
-//   → a batch of waiting balls is sent to the AI → each line is checked against its ball's facts
-//   → the line is saved on that ball in MongoDB → sent to fans as { type: 'commentary', ballSeq }
+//   ball stored and sent to fans, already carrying a template line → 'ball' event → queued here
+//   (nothing else happens in that call) → a batch of waiting balls is sent to the AI → each line
+//   is checked against its ball's facts → the AI line replaces the template line on that ball in
+//   MongoDB → sent to fans as { type: 'commentary', ballSeq }
 //
-// Saving before sending means a fan who reconnects gets the line with the replayed ball, and a
-// fan who is connected gets it live; nobody misses it in between (the same rule as for balls).
+// So fans see a line with every ball straight away, and the AI line takes its place a few seconds
+// later. Saving before sending means a fan who reconnects gets the newest line with the replayed
+// ball, and a fan who is connected gets it live; nobody misses it in between (the same rule as for balls).
 //
 // Guardrails:
 // - Grounded: the AI gets only that ball's stored facts. A line is rejected (and the ball gets a
@@ -16,10 +18,10 @@
 //   `perDay` of them (balls that queue up meanwhile share the next call), so commentary cannot use
 //   up the provider quota that chat moderation and Ask need.
 // - Failure: when an AI line is not possible (AI not configured, down or over budget, nobody
-//   watching, a stale queue, or a line that failed its checks), the ball gets a template line
-//   written by our code from the same facts (commentaryTemplates.js), stored and sent with
-//   source 'template' so it is never passed off as AI. Every ball ends up with exactly one line;
-//   an AI line may later replace a template line (catch-up when a fan arrives), never the reverse.
+//   watching, a stale queue, or a line that failed its checks), the ball keeps its template line,
+//   written by our code from the same facts (commentaryTemplates.js) and stored with source
+//   'template', so it is never passed off as AI. (A ball that somehow has no line gets one here.)
+//   Every ball ends up with exactly one line; an AI line may replace a template line, never the reverse.
 
 import { Ball, toBallDto } from '../models/Ball.js';
 import { findUngroundedNumber, findUnknownName, numbersIn } from './grounding.js';
@@ -256,12 +258,13 @@ export class Commentator {
     }
   }
 
-  // Writes the template line for balls that cannot get an AI line, counting why. Runs in the
-  // background (never awaited by the 'ball' event) and never throws.
+  // Balls that cannot get an AI line keep their template line; this counts why, and writes the
+  // template line for a ball that arrived without one. Runs in the background (never awaited by
+  // the 'ball' event) and never throws.
   fallBack(balls, reason) {
     if (reason) this.counts[reason] += balls.length;
     if (this.stopped) return;
-    for (const ball of balls) {
+    for (const ball of balls.filter((entry) => !entry.commentary)) {
       // Built inside the promise, so even a failure here cannot reach the simulator's emit().
       const write = Promise.resolve()
         .then(() => this.publish(ball, templateLine(ball, findMatch(ball.matchId)), 'template'))
@@ -283,8 +286,8 @@ export class Commentator {
     return true;
   }
 
-  // A fan opened the match: balls bowled shortly before (while nobody was watching) get lines too,
-  // so the feed they see is not bare. At most once a minute per match, within the same budget.
+  // A fan opened the match: balls bowled shortly before (while nobody was watching) get AI lines in
+  // place of their template lines. At most once a minute per match, within the same budget.
   async backfill(matchId) {
     if (this.stopped || !this.llm.configured) return;
     const last = this.lastBackfill.get(matchId);
@@ -300,7 +303,7 @@ export class Commentator {
     // Live balls arrive in order, so an older seq is a ball announced twice; catch-up balls are older on purpose.
     if (!catchUp && ball.seq <= (this.lastQueuedSeq.get(ball.matchId) ?? 0)) return;
     if (!catchUp) this.lastQueuedSeq.set(ball.matchId, ball.seq);
-    // A catch-up ball already has its template line, so it only ever goes to the AI.
+    // A catch-up ball is an older one a fan just opened the feed on: it only ever goes to the AI.
     const fallBack = (reason) => (catchUp ? undefined : this.fallBack([ball], reason));
     if (!this.llm.configured) return fallBack('aiUnavailable');
     if (this.viewerCount(ball.matchId) === 0) return fallBack('noViewers');

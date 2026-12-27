@@ -273,13 +273,17 @@ ball data.
   `AI_COMMENTARY_PER_MINUTE` (default 4; balls that arrive meanwhile share the next call) and
   `AI_COMMENTARY_PER_DAY` (default 250), so commentary cannot use up the quota moderation needs.
   When a fan opens the match, balls from the 2 minutes before also get lines.
-- **Failure handling.** If the AI is down, not configured, slow, over budget, nobody is watching, or
-  its line fails a check, the server writes the line itself: templates filled with that ball's stored
+- **A line with every ball, straight away.** The AI writes lines in batches to stay inside the free
+  quota, so they arrive 3 to 17 seconds after their ball. So that no ball sits there bare, every ball
+  is stored and sent with a line the server writes itself: templates filled with that ball's stored
   facts, e.g. "Caught! Aditya Pillai falls to Rehan Qureshi. Kolkata Comets need 81 runs from 51
-  balls." It is stored with `commentarySource: "template"`, so it is never passed off as AI. Template
-  lines go through the same checks as AI lines (tested over a whole simulated game). An AI line may
-  later replace a template line (when a fan opens the match, the last 2 minutes get AI lines), never
-  the other way round. Nothing else changes for fans.
+  balls." It is stored with `commentarySource: "template"` and shown without the "AI" tag, so it is
+  never passed off as AI. When the AI line passes its checks it takes the template line's place
+  (it fades in, tagged "AI"); an AI line is never replaced. Template lines go through the same
+  checks as AI lines (tested over a whole simulated game).
+- **Failure handling.** If the AI is down, not configured, slow, over budget, nobody is watching, or
+  its line fails a check, the ball simply keeps its template line. When a fan opens the match, balls
+  from the 2 minutes before get AI lines in place of theirs. Nothing else changes for fans.
 
 ### Ask the match
 
@@ -410,7 +414,7 @@ A ball looks like this (`over` is 0-based, so `over: 4, ball: 3` is 4.3; `runs` 
 - `{ "type": "leaderboard", "settledOvers": [{ game, innings, over, runs, bucket }], "players": n, "leaderboard": [top 10] }`
   is sent when an over is complete and its predictions have been scored.
 - `{ "type": "chat", "message": { id, matchId, userId, name, text, createdAt } }` is sent when a chat message is published.
-- `{ "type": "commentary", "matchId", "game", "ballSeq": n, "text", "source": "ai" | "template" }` is sent when the commentary line for ball `ballSeq` has been stored. It can arrive after the ball, or during a replay even before it, so the app keeps lines by `ballSeq`. A `template` line can later be followed by an `ai` line for the same ball; an `ai` line is never replaced.
+- `{ "type": "commentary", "matchId", "game", "ballSeq": n, "text", "source": "ai" | "template" }` is sent when the commentary line for ball `ballSeq` has been stored. Ball messages already carry their template line (`commentary`, `commentarySource`), so this message normally brings the `ai` line that replaces it. It can arrive after the ball, or during a replay even before it, so the app keeps lines by `ballSeq`. An `ai` line is never replaced.
 - Only ball messages have a `seq`; every other message type has none.
 - Unknown match → HTTP 404 on the upgrade; missing `matchId` or invalid `since` → 400.
 
@@ -455,6 +459,7 @@ every change, and nothing was committed until it passed the checks listed below.
 | 27 Dec | Suggested questions on the live model | Drafted a check that asks the suggested questions on the live site, a local script that asks them against the real model, and the two server changes it led to | The live site once answered "What happened in the last over?" with "couldn't put together an answer I could check". The live counts showed why: about one draft in four is sent back (most often for using a fact twice), so with one retry about one question in ten ended unchecked. A third draft costs an extra call only when two drafts fail, and the checks themselves stay exactly as strict. The same runs showed "In the the 19th over" when a value starts with "the", so a doubled "the", "a" or "an" is now removed after the values are filled in | Live site: all four suggested questions answered from the facts they cite (top scorer, run rate 8.87, 3 wickets, the last over), deep links, the demo fan's picks and rank equal to the API, no console errors. Locally against the real model, 8 of 8 answered, one after a retry. 2 new tests (260 in total); setting the attempts back to two and removing the article fix each made a test fail. One live check failed at first because my script split fact labels at the wrong colon; fixed the script and re-ran |
 | 27 Dec | Commentary waiting note | Drafted a script that watched the live feed for three minutes, and the note | I noticed balls with no commentary and lines appearing six at a time. The live watch showed why: to stay inside the free AI quota the server writes lines for up to 6 balls in one call about every 15 s, so lines arrive 3 to 17 s after their ball (71 of 72 balls got an AI line, the other a template line after failing its checks). Rather than spend more quota or send every fan an extra message per ball, the newest balls now say "Commentary on its way…" until their line arrives. It does not say "AI", because the line may turn out to be a template one | Browser check with the local stand-in AI: a new ball shows the note, the note is replaced when its line arrives, balls older than the newest seven never show it, screen readers skip it; no console errors |
 | 27 Dec | Shorter live page on phones | Drafted the one-line Ask link, the Fan Zone switch and the test changes, after a fresh screenshot pass of every page | The screenshots showed the full Ask panel and the alerts between the prediction card and the commentary on a phone, so fans scrolled a whole screen to reach the balls. On phones the live page now has a one-line "Ask the match" link instead, and Fan Zone shows chat or Ask with a switch, so neither is buried under the other; laptops keep both side by side. The conversation is the same one everywhere | Browser checks at 390 px: the live page shows the link and not the panel, the link opens Fan Zone on Ask with the chat hidden, the switch goes both ways, and every Ask check still passes there; the navigation suite re-run. One check failed at first because it typed into the Ask box that is now hidden on the phone live page; moved that step to Fan Zone and re-ran |
+| 27 Dec | Commentary with every ball | Drafted the change that stores each ball with its template line, the updated commentator tests and a browser check | The waiting note still looked empty: up to six balls in a row said "Commentary on its way…". I wanted every ball to come with a line straight away. The template line our code already writes from the ball's facts now goes out inside the ball message, and the AI line takes its place when it passes its checks. That costs no extra message and no extra quota, and a fan who reconnects gets the line with the replayed ball. The template line has no "AI" tag, so nothing is passed off as AI. The waiting note is gone | 263 server tests pass, including new ones for a ball whose line cannot be built (it is still stored and sent); removing the line from the simulator fails two of them. Browser check at match speed: all 6 new balls had a line the moment they appeared, each then got its AI line, the note never showed, and after a reload the newest 20 balls all had a line; no console errors |
 
 ### Where I didn't use AI
 

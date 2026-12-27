@@ -1,6 +1,7 @@
 import { EventEmitter } from 'node:events';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Ball } from '../src/models/Ball.js';
+import { templateLine } from '../src/services/commentaryTemplates.js';
 import { buildScoreboard } from '../src/services/scoreboard.service.js';
 import { DEMO_MATCH } from '../src/simulator/demoMatch.js';
 import { generateOutcome } from '../src/simulator/deliveryGenerator.js';
@@ -48,6 +49,41 @@ describe('MatchSimulator', () => {
     expect(results.every((r) => r.found)).toBe(true);
     const stored = await Ball.find({ matchId: 'demo' }).sort({ seq: 1 }).lean();
     expect(stored.map((b) => b.seq)).toEqual(results.map((r) => r.seq));
+  });
+
+  it('stores and announces every ball with its template commentary line', async () => {
+    const simulator = createSimulator();
+    await simulator.init();
+    const announced = [];
+    simulator.events.on('ball', (ball) => announced.push(ball));
+
+    await simulate(simulator, 40);
+
+    const stored = await Ball.find({ matchId: 'demo' }).sort({ seq: 1 }).lean();
+    for (const [index, ball] of stored.entries()) {
+      expect(ball.commentary).toBe(templateLine(ball, DEMO_MATCH));
+      expect(ball.commentarySource).toBe('template');
+      expect(announced[index]).toMatchObject({ seq: ball.seq, commentary: ball.commentary, commentarySource: 'template' });
+    }
+  });
+
+  it('still stores and announces a ball whose template line cannot be built', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const simulator = createSimulator({
+      commentaryLine: () => {
+        throw new Error('no line');
+      },
+    });
+    await simulator.init();
+    const announced = [];
+    simulator.events.on('ball', (ball) => announced.push(ball));
+
+    const [ball] = await simulate(simulator, 1);
+
+    expect(ball).toMatchObject({ seq: 1, commentary: null, commentarySource: null });
+    expect(announced).toHaveLength(1);
+    expect(await Ball.countDocuments()).toBe(1);
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('no template line'), 'no line');
   });
 
   it('never gives two balls the same seq, even when requests arrive at the same time', async () => {

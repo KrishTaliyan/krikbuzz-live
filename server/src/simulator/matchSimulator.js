@@ -1,4 +1,5 @@
 import { Ball, toBallDto } from '../models/Ball.js';
+import { templateLine } from '../services/commentaryTemplates.js';
 import { matchEvents } from '../services/matchEvents.js';
 import {
   applyBall,
@@ -11,7 +12,7 @@ import { generateOutcome } from './deliveryGenerator.js';
 
 const MONGO_DUPLICATE_KEY = 11000;
 
-// Drives one match forever: generate a delivery → store it → announce it.
+// Drives one match forever: generate a delivery → store it (with its template commentary line) → announce it.
 //
 // Guarantees:
 // - Every ball is saved in MongoDB BEFORE it is announced, so anything a fan receives can
@@ -23,8 +24,16 @@ const MONGO_DUPLICATE_KEY = 11000;
 //   the retry hits the unique index; the simulator then reloads from the database and announces
 //   the stored ball it never announced, so live fans do not skip it.
 export class MatchSimulator {
-  constructor({ match, intervalMs = 2500, random = Math.random, events = matchEvents, keepFinishedGames = 1 }) {
+  constructor({
+    match,
+    intervalMs = 2500,
+    random = Math.random,
+    events = matchEvents,
+    keepFinishedGames = 1,
+    commentaryLine = templateLine,
+  }) {
     this.match = match;
+    this.commentaryLine = commentaryLine;
     this.intervalMs = intervalMs;
     this.random = random;
     this.events = events;
@@ -78,6 +87,14 @@ export class MatchSimulator {
     // Work out the new state on a copy, so a failed save leaves the real state untouched.
     const nextScoreboard = applyBall(structuredClone(this.scoreboard), ball);
     ball.scoreAfter = inningsSnapshot(nextScoreboard, ball.innings, ball.bowler);
+    // Every ball is stored and sent with a commentary line written by our code from its facts, so
+    // fans never see a ball without one. The AI line replaces it a few seconds later when it passes
+    // its checks (services/commentary.service.js). A line that cannot be built never stops the ball.
+    try {
+      Object.assign(ball, { commentary: this.commentaryLine(ball, this.match), commentarySource: 'template' });
+    } catch (error) {
+      console.warn(`[simulator] ${this.match.id}: ball ${ball.seq}: no template line:`, error.message);
+    }
 
     let saved;
     try {

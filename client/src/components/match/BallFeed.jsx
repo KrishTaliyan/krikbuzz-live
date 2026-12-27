@@ -3,15 +3,12 @@ import { ballKind, describeBall, overBall } from '../../utils/cricket.js';
 import BallChip from './BallChip.jsx';
 
 const FEED_LENGTH = 36;
-// The server writes AI lines in batches of up to 6 balls, about every 15 s, so the newest few balls
-// are usually still waiting for theirs. Older balls without a line will not get one live.
-const AWAITING_LINE = 7;
 
 // Ball-by-ball commentary feed, newest first, with an "end of over" line after each over.
-// Each ball has a factual line, and a commentary line under it once it arrives (stored on the ball,
-// or pushed live as a separate message: `commentary` maps ball seq → { text, source }). Lines
-// written by the AI carry an "AI" tag; fallback lines written by the server from the ball data
-// (when the AI was not available) do not.
+// Each ball has a factual line and a commentary line under it. Every ball arrives with a line the
+// server wrote from its data; the AI line replaces it a few seconds later, pushed live as a separate
+// message (`commentary` maps ball seq → { text, source }) or stored on the ball for a replay. AI
+// lines carry an "AI" tag; the server's own lines do not.
 export default function BallFeed({ balls, commentary = {} }) {
   const still = useReducedMotion(); // reduced motion: fade only, never move or scale
   const recent = balls.slice(-FEED_LENGTH).reverse();
@@ -23,7 +20,7 @@ export default function BallFeed({ balls, commentary = {} }) {
   return (
     <ol className="divide-y divide-ink-700/60">
       <AnimatePresence initial={false}>
-        {recent.map((ball, index) => {
+        {recent.map((ball) => {
           const kind = ballKind(ball);
           const endOfOver = !['wide', 'noball'].includes(ball.extraType) && ball.ball === 6;
           const line = pickCommentary(ball, commentary[ball.seq]);
@@ -54,12 +51,13 @@ export default function BallFeed({ balls, commentary = {} }) {
                     {describeBall(ball)}
                   </p>
                   {line && (
+                    // Keyed by source: when the AI line replaces the server's line, it fades in.
                     <motion.p
                       key={line.source}
                       initial={{ opacity: 0 }}
                       animate={{ opacity: 1 }}
                       transition={{ duration: 0.4 }}
-                      className={`mt-1.5 text-sm leading-relaxed ${line.source === 'ai' ? 'border-l-2 border-neon-400/35 pl-2.5 text-ink-300' : 'text-ink-400'}`}
+                      className={`mt-1.5 border-l-2 pl-2.5 text-sm leading-relaxed ${line.source === 'ai' ? 'border-neon-400/35 text-ink-300' : 'border-ink-700 text-ink-400'}`}
                     >
                       {line.source === 'ai' && (
                         <span
@@ -71,11 +69,6 @@ export default function BallFeed({ balls, commentary = {} }) {
                       )}
                       {line.text}
                     </motion.p>
-                  )}
-                  {!line && index < AWAITING_LINE && (
-                    <p aria-hidden="true" className="mt-1.5 flex items-center gap-1.5 border-l-2 border-ink-700 pl-2.5 text-xs text-ink-400">
-                      <span className="animate-pulse">Commentary on its way…</span>
-                    </p>
                   )}
                   {ball.freeHit && <p className="mt-1 text-xs font-semibold uppercase text-amber-300">Free hit</p>}
                 </div>
