@@ -1,4 +1,6 @@
+import { ChevronRight, Sparkles } from 'lucide-react';
 import { useEffect, useState } from 'react';
+import { Link } from 'react-router';
 import Tabs from '../components/Tabs.jsx';
 import AskPanel from '../components/match/AskPanel.jsx';
 import BallFeed from '../components/match/BallFeed.jsx';
@@ -58,7 +60,24 @@ export default function LiveMatchPage() {
             submitError={predictions.submitError}
             clearSubmitError={predictions.clearSubmitError}
           />
-          <AskPanel ask={ask} />
+          {/* Phones: a one-line link keeps the score and commentary close together; the full
+              conversation is on the Fan Zone page. Laptops have room for it here. */}
+          <Link
+            to={`/match/${matchId}/fans?view=ask`}
+            className="group flex items-center gap-3 rounded-3xl border border-ink-700 bg-ink-850/80 p-4 transition-colors hover:border-neon-400/60 lg:hidden"
+          >
+            <span aria-hidden="true" className="grid size-10 shrink-0 place-items-center rounded-full bg-neon-400/15 text-neon-400 ring-1 ring-neon-400/40">
+              <Sparkles className="size-5" />
+            </span>
+            <span className="min-w-0 flex-1">
+              <span className="block font-display text-xl leading-tight font-bold uppercase">Ask the match</span>
+              <span className="block text-xs text-ink-400">Questions answered from this match&apos;s live data</span>
+            </span>
+            <ChevronRight aria-hidden="true" className="size-5 shrink-0 text-ink-400 transition-colors group-hover:text-neon-400" />
+          </Link>
+          <div className="hidden lg:block">
+            <AskPanel ask={ask} />
+          </div>
           <WicketAlerts alerts={wicketAlerts} />
         </aside>
         <div className="min-w-0 lg:col-start-1">
