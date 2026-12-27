@@ -4,7 +4,9 @@ import { connectDatabase, disconnectDatabase, ensureIndexes, logDatabaseEvents }
 import { createApp } from './app.js';
 import { Commentator } from './services/commentary.service.js';
 import { ensureDemoUsers } from './services/demoUsers.service.js';
+import { InningsSummarizer } from './services/inningsSummary.service.js';
 import { LlmClient } from './services/llmClient.js';
+import { connectRedis, MatchRelay } from './services/matchRelay.js';
 import { PredictionScorer } from './services/predictionScorer.js';
 import { findStalledSimulators, isDatabaseConnected, STUCK_AFTER_MS } from './services/status.service.js';
 import { DEMO_MATCH } from './simulator/demoMatch.js';
@@ -34,11 +36,15 @@ async function start() {
     simulators.set(DEMO_MATCH.id, demoSimulator);
   }
 
+  // Everything that reacts to a ball (scoring, AI commentary, summaries, wicket alerts) runs on the
+  // instance that bowls it. An extra instance (SIMULATOR_ENABLED=false) serves the API and its fans.
+  const bowlsHere = simulators.size > 0;
+
   // Scores predictions after each over. Started before the simulator, so no over is missed;
   // the first run settles any over that finished while the server was down.
   const predictionScorer = new PredictionScorer();
   predictionScorer.start();
-  predictionScorer.scoreSoon(DEMO_MATCH.id);
+  if (bowlsHere) predictionScorer.scoreSoon(DEMO_MATCH.id);
 
   // One AI client for moderation, Ask and commentary.
   const llm = new LlmClient(config.ai);
@@ -58,12 +64,32 @@ async function start() {
   // AI commentary for each ball, written in the background while fans are watching.
   const commentator = new Commentator({
     llm,
-    viewerCount: (matchId) => hub.connectionCount(matchId),
+    viewerCount: (matchId) => hub.audience(matchId),
     perMinute: config.ai.commentaryPerMinute,
     perDay: config.ai.commentaryPerDay,
   });
-  commentator.start();
-  app.locals.commentator = commentator;
+  // A headline and three highlights when an innings ends, also in the background.
+  const summarizer = new InningsSummarizer({
+    llm,
+    viewerCount: (matchId) => hub.audience(matchId),
+    perDay: config.ai.summaryPerDay,
+  });
+  if (bowlsHere) {
+    commentator.start();
+    summarizer.start([...simulators.keys()]);
+    app.locals.commentator = commentator;
+    app.locals.summarizer = summarizer;
+  }
+
+  // Several instances: share match events through Redis (G1). Without REDIS_URL nothing changes.
+  let relay = null;
+  if (config.redisUrl) {
+    relay = new MatchRelay({ ...connectRedis(config.redisUrl), matchIds: [DEMO_MATCH.id] });
+    await relay.start();
+    app.locals.relay = relay;
+  } else if (!bowlsHere) {
+    console.warn('[relay] SIMULATOR_ENABLED=false without REDIS_URL: fans on this instance get no live balls');
+  }
 
   // Wicket alerts, sent in the background after each wicket is stored.
   app.locals.alerts.start();
@@ -105,7 +131,9 @@ async function start() {
     await Promise.all([...simulators.values()].map((simulator) => simulator.stop()));
     await predictionScorer.stop();
     await commentator.stop();
+    await summarizer.stop();
     await app.locals.alerts.stop();
+    await relay?.stop();
     hub.close();
     server.close();
     await disconnectDatabase();

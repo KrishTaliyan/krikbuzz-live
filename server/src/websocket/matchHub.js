@@ -37,6 +37,7 @@ export class MatchHub {
     this.rooms = new Map(); // matchId → Set of connections
     this.latestSeq = new Map(); // matchId → newest seq announced by the simulator
     this.presenceTimers = new Map();
+    this.elsewhere = new Map(); // matchId → fans connected to the other instances (see services/matchRelay.js)
     this.wss = new WebSocketServer({ noServer: true, maxPayload: 4 * 1024 });
 
     this.onBall = (ball) => {
@@ -47,6 +48,16 @@ export class MatchHub {
     // Other match events (e.g. the leaderboard after an over is scored) go to every fan as they are.
     this.onBroadcast = ({ matchId, message }) => this.broadcast(matchId, message);
     this.events.on('broadcast', this.onBroadcast);
+    // The same two events from another server instance, passed on by the Redis relay. They have their
+    // own names because only the hub may act on them (services/matchRelay.js explains why).
+    this.events.on('remote_ball', this.onBall);
+    this.events.on('remote_broadcast', this.onBroadcast);
+    this.onRemoteAudience = ({ matchId, watching }) => {
+      if ((this.elsewhere.get(matchId) ?? 0) === watching) return;
+      this.elsewhere.set(matchId, watching);
+      this.schedulePresence(matchId);
+    };
+    this.events.on('remote_audience', this.onRemoteAudience);
 
     // Find connections that died without closing (e.g. a phone losing signal) and free them.
     this.heartbeatTimer = setInterval(() => this.checkHeartbeats(), heartbeatIntervalMs);
@@ -199,12 +210,18 @@ export class MatchHub {
     return this.rooms.get(matchId)?.size ?? 0;
   }
 
+  // Everyone watching the match, on this instance and the others.
+  audience(matchId) {
+    return this.connectionCount(matchId) + (this.elsewhere.get(matchId) ?? 0);
+  }
+
   // Tells every fan how many people are watching, at most once every 2 s (not on every join).
   schedulePresence(matchId) {
     if (this.presenceTimers.has(matchId)) return;
     const timer = setTimeout(() => {
       this.presenceTimers.delete(matchId);
-      this.broadcast(matchId, { type: 'presence', watching: this.connectionCount(matchId) });
+      this.broadcast(matchId, { type: 'presence', watching: this.audience(matchId) });
+      this.events.emit('audience', { matchId, watching: this.connectionCount(matchId) }); // for the other instances
     }, this.presenceThrottleMs);
     timer.unref();
     this.presenceTimers.set(matchId, timer);
@@ -229,6 +246,9 @@ export class MatchHub {
     for (const timer of this.presenceTimers.values()) clearTimeout(timer);
     this.events.off('ball', this.onBall);
     this.events.off('broadcast', this.onBroadcast);
+    this.events.off('remote_ball', this.onBall);
+    this.events.off('remote_broadcast', this.onBroadcast);
+    this.events.off('remote_audience', this.onRemoteAudience);
     for (const room of this.rooms.values()) {
       for (const connection of room) connection.ws.close(1001, 'Server shutting down');
     }

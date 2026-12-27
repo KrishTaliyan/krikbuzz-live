@@ -39,6 +39,9 @@ export const config = {
   mongodbUri: process.env.MONGODB_URI ?? '',
   jwtSecret: process.env.JWT_SECRET ?? '',
   jwtExpiresIn: process.env.JWT_EXPIRES_IN ?? '7d',
+  // Set on every instance when running more than one: match events are shared through this Redis
+  // (services/matchRelay.js). Empty = a single instance, which needs no Redis.
+  redisUrl: process.env.REDIS_URL ?? '',
   // Browser origins allowed to call the API (the Vercel URL in production).
   clientOrigins: splitList(process.env.CLIENT_ORIGIN ?? 'http://localhost:5173'),
   demoAccounts: readDemoAccounts(),
@@ -60,6 +63,8 @@ export const config = {
     commentaryPerMinute: Number(process.env.AI_COMMENTARY_PER_MINUTE ?? 4),
     commentaryPerDay: Number(process.env.AI_COMMENTARY_PER_DAY ?? 250),
     askPerMinute: Number(process.env.AI_ASK_PER_MINUTE ?? 5),
+    // Innings summaries (up to 3 calls each, only while fans are watching).
+    summaryPerDay: Number(process.env.AI_SUMMARY_PER_DAY ?? 60),
   },
   // How many proxies sit between the internet and this server. Express then reads the client's
   // address from the last X-Forwarded-For entry its proxy added. Used to limit failed logins per

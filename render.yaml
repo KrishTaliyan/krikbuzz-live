@@ -38,6 +38,9 @@ services:
         value: "true"
       - key: SIMULATOR_INTERVAL_MS
         value: "2500"
+      # Only needed with a second instance (G1): the shared Redis.
+      - key: REDIS_URL
+        sync: false
       - key: AI_BASE_URL
         value: https://generativelanguage.googleapis.com/v1beta/openai
       - key: AI_API_KEY

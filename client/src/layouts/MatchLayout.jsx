@@ -9,6 +9,7 @@ import { useAsk } from '../hooks/useAsk.js';
 import { useChat } from '../hooks/useChat.js';
 import { useLiveMatch } from '../hooks/useLiveMatch.js';
 import { usePredictions } from '../hooks/usePredictions.js';
+import { useSummaries } from '../hooks/useSummaries.js';
 import { ballKind, describeBall, endsInnings } from '../utils/cricket.js';
 import { nextOverToPredict } from '../utils/predictions.js';
 
@@ -22,6 +23,7 @@ export default function MatchLayout() {
   const predictions = usePredictions(matchId, { leaderboardUpdate: live.leaderboardUpdate, connection: live.connection });
   const chat = useChat(matchId, { chatLive: live.chatLive, connection: live.connection });
   const ask = useAsk(matchId);
+  const summaries = useSummaries(matchId, { latest: live.inningsSummary, connection: live.connection });
 
   const latestBall = live.balls.at(-1) ?? null;
   // Celebrate only balls that arrived live, not ones replayed after a reconnect.
@@ -62,7 +64,7 @@ export default function MatchLayout() {
     <>
       {/* Only the page fades in; the state above it (connection, chat, Ask) is kept. */}
       <PageFade key={pathname}>
-        <Outlet context={{ matchId, live, latestBall, momentBall, nextOver, predictions, chat, ask }} />
+        <Outlet context={{ matchId, live, latestBall, momentBall, nextOver, predictions, chat, ask, summaries }} />
       </PageFade>
       {/* Screen readers hear wickets, boundaries and innings changes, not every single ball. */}
       <p className="sr-only" aria-live="polite">

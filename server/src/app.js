@@ -17,8 +17,8 @@ import { ReactionService } from './services/reaction.service.js';
 // `hub` is the WebSocket hub; index.js sets it once the HTTP server exists (used by /api/status).
 // `llm` is the one AI client every AI feature shares, so a provider outage pauses them all at
 // once. `chat` and `ask` use it by default (tests pass ones with a fake AI). `alerts` sends wicket
-// alerts (index.js starts it; tests pass one with a fake sender). `reactions` batches live reactions. index.js also sets `commentator`
-// (used by /api/status).
+// alerts (index.js starts it; tests pass one with a fake sender). `reactions` batches live reactions. index.js also sets
+// `commentator`, `summarizer` and `relay` (used by /api/status).
 export function createApp({
   simulators = new Map(),
   hub = null,
@@ -38,6 +38,8 @@ export function createApp({
   app.locals.alerts = alerts;
   app.locals.reactions = reactions;
   app.locals.commentator = null;
+  app.locals.summarizer = null;
+  app.locals.relay = null;
 
   // Standard security headers. The API is called from a different origin (the Vercel
   // frontend), so responses must be readable cross-origin.

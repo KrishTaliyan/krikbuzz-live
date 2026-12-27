@@ -20,18 +20,19 @@ export function findStalledSimulators(simulators, { now = Date.now(), limitMs })
 // a stalled match raises an alert even while the server itself is responding.
 // AI health is reported but never makes the status "degraded": the app keeps working without the
 // AI (chat holds messages, Ask says it is unavailable, commentary uses template lines).
-export function describeAi({ llm, commentator, ask }) {
+export function describeAi({ llm, commentator, summarizer, ask }) {
   if (!llm) return null;
   return {
     configured: llm.configured,
     available: llm.isAvailable(),
     lastFailure: llm.lastFailure,
     commentary: commentator ? commentator.status() : null,
+    summaries: summarizer ? summarizer.status() : null,
     ask: ask ? { ...ask.counts } : null,
   };
 }
 
-export function getServiceStatus({ simulators, hub, databaseConnected, ai = null, alerts = null, now = Date.now() }) {
+export function getServiceStatus({ simulators, hub, databaseConnected, ai = null, alerts = null, relay = null, now = Date.now() }) {
   const problems = [];
   if (!databaseConnected) problems.push('database disconnected');
 
@@ -57,6 +58,7 @@ export function getServiceStatus({ simulators, hub, databaseConnected, ai = null
       matches,
       ai,
       alerts,
+      relay, // null with a single instance
     },
   };
 }

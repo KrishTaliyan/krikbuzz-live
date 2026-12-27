@@ -2,7 +2,7 @@ import { Router } from 'express';
 import { getAlertSettings, subscribeToAlerts, unsubscribeFromAlerts } from '../controllers/alerts.controller.js';
 import { askQuestion } from '../controllers/ask.controller.js';
 import { listMessages, postMessage } from '../controllers/chat.controller.js';
-import { getBalls, getMatch, listMatches, simulate } from '../controllers/match.controller.js';
+import { getBalls, getMatch, getSummaries, listMatches, simulate } from '../controllers/match.controller.js';
 import { createPrediction, getLeaderboard, listMyPredictions } from '../controllers/prediction.controller.js';
 import { postReaction } from '../controllers/reaction.controller.js';
 import { optionalAuth, requireAuth, requireRole } from '../middleware/auth.js';
@@ -23,6 +23,8 @@ const router = Router();
 router.get('/', listMatches);
 router.get('/:id', getMatch);
 router.get('/:id/balls', getBalls);
+// G2: headline and three highlights of the last two finished innings.
+router.get('/:id/summaries', getSummaries);
 router.post('/:id/simulate', requireAuth, requireRole(ROLES.ADMIN), validateBody(simulateSchema), simulate);
 
 // M4: over predictions and the leaderboard.

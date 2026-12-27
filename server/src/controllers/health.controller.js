@@ -14,6 +14,7 @@ export function getStatus(req, res) {
     databaseConnected: isDatabaseConnected(),
     ai: describeAi(req.app.locals),
     alerts: req.app.locals.alerts?.status() ?? null,
+    relay: req.app.locals.relay?.status() ?? null,
   });
   res.set('Cache-Control', 'no-store');
   res.status(healthy ? 200 : 503).json(body);

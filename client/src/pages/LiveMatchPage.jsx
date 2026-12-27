@@ -5,6 +5,7 @@ import Tabs from '../components/Tabs.jsx';
 import AskPanel from '../components/match/AskPanel.jsx';
 import BallFeed from '../components/match/BallFeed.jsx';
 import CreasePanel from '../components/match/CreasePanel.jsx';
+import InningsSummary from '../components/match/InningsSummary.jsx';
 import PredictionCard from '../components/match/PredictionCard.jsx';
 import SavedCopyNotice from '../components/match/SavedCopyNotice.jsx';
 import ScorecardPanel from '../components/match/ScorecardPanel.jsx';
@@ -20,7 +21,7 @@ import { pickCommentary } from '../utils/commentary.js';
 import { useWicketAlerts } from '../hooks/useWicketAlerts.js';
 
 export default function LiveMatchPage() {
-  const { matchId, live, latestBall, momentBall, nextOver, predictions, ask } = useMatch();
+  const { matchId, live, latestBall, momentBall, nextOver, predictions, ask, summaries } = useMatch();
   const [activeTab, setActiveTab] = useState('feed');
   const { refreshScoreboard } = live;
   const wicketAlerts = useWicketAlerts(matchId);
@@ -92,6 +93,7 @@ export default function LiveMatchPage() {
           <WicketAlerts alerts={wicketAlerts} />
         </aside>
         <div className="min-w-0 space-y-4 lg:col-start-1">
+          <InningsSummary summary={summaries[0]} currentGame={latestBall?.game} />
           <ScoreWorm balls={gameBalls} oversPerInnings={live.match.oversPerInnings} />
           {canSpeak && (
             <div className="flex items-center justify-between gap-3 rounded-2xl border border-ink-700 bg-ink-850/80 px-4 py-2.5">

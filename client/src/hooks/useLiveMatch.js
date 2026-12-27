@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useReducer, useRef } from 'react';
-import { apiRequest, matchSocketUrl, savedAt } from '../services/api.js';
+import { apiRequest, matchSocketUrl, savedAt, SOCKET_SERVERS } from '../services/api.js';
 import { endsInnings } from '../utils/cricket.js';
 
 const MAX_BALLS_KEPT = 150; // enough for the feed and this over; older balls are dropped from memory
@@ -10,6 +10,8 @@ const MAX_RECONNECT_DELAY_MS = 10_000;
 // against the server's monthly outbound bandwidth, and every connection counts as a viewer for the
 // AI commentary budget. Coming back reconnects with the last seq, so the replay fills the gap.
 const BACKGROUND_PAUSE_MS = 60_000;
+// With two servers to choose from, a connection that has not opened by now moves on to the other one.
+const CONNECT_TIMEOUT_MS = 6000;
 
 const initialState = {
   phase: 'loading', // 'loading' | 'ready' | 'error'
@@ -23,6 +25,7 @@ const initialState = {
   liveSince: null, // seq of the last replayed ball; balls after it arrived live (used for animations)
   leaderboardUpdate: null, // the latest { type: 'leaderboard', … } message, pushed after an over is scored
   chatLive: [], // chat messages received over the WebSocket, oldest first (history comes from useChat)
+  inningsSummary: null, // the latest summary pushed when an innings ended (stored ones come from useSummaries)
   reactions: null, // the latest second of fans' reactions: { counts: { fire: n, … }, id }
   // Commentary that arrived after its ball: ball seq → { text, source } ('ai' or 'template').
   // A line can even arrive before its ball during a replay, so it is kept by seq, not in the ball.
@@ -80,6 +83,8 @@ function reducer(state, action) {
     }
     case 'LEADERBOARD':
       return { ...state, leaderboardUpdate: { ...action.message, id: Date.now() } };
+    case 'INNINGS_SUMMARY':
+      return { ...state, inningsSummary: action.summary };
     case 'REACTIONS':
       return { ...state, reactions: { counts: action.counts, id: (state.reactions?.id ?? 0) + 1 } };
     default:
@@ -138,6 +143,10 @@ export function useLiveMatch(matchId) {
     let socket = null;
     let retryTimer = null;
     let attempt = 0;
+    // Fans spread over the servers at random; every failed or dropped connection tries the next one.
+    // Any server can replay any fan's missed balls, so changing server never loses one.
+    let server = Math.floor(Math.random() * SOCKET_SERVERS.length);
+    let connectTimer = null;
     let stopped = false;
     let hasBeenLive = false;
     let paused = false; // closed on purpose because the tab is in the background
@@ -148,8 +157,14 @@ export function useLiveMatch(matchId) {
       clearTimeout(retryTimer);
       paused = false;
       dispatch({ type: 'CONNECTION', status: hasBeenLive ? 'reconnecting' : 'connecting' });
-      const current = new WebSocket(matchSocketUrl(matchId, lastSeqRef.current));
+      const current = new WebSocket(matchSocketUrl(matchId, lastSeqRef.current, server));
       socket = current;
+      clearTimeout(connectTimer);
+      if (SOCKET_SERVERS.length > 1) {
+        connectTimer = setTimeout(() => {
+          if (current.readyState === WebSocket.CONNECTING) current.close(); // onclose then tries the next server
+        }, CONNECT_TIMEOUT_MS);
+      }
 
       current.onmessage = (event) => {
         const message = JSON.parse(event.data);
@@ -179,6 +194,8 @@ export function useLiveMatch(matchId) {
           dispatch({ type: 'LEADERBOARD', message });
         } else if (message.type === 'chat') {
           dispatch({ type: 'CHAT', message: message.message });
+        } else if (message.type === 'innings_summary') {
+          dispatch({ type: 'INNINGS_SUMMARY', summary: message.summary });
         } else if (message.type === 'reactions') {
           dispatch({ type: 'REACTIONS', counts: message.counts });
         } else if (message.type === 'commentary') {
@@ -198,6 +215,7 @@ export function useLiveMatch(matchId) {
         // lost the connection at the same moment, so they do not all hit the server at once.
         const delay = Math.min(MAX_RECONNECT_DELAY_MS, 1000 * 2 ** attempt) * (0.5 + Math.random() / 2);
         attempt += 1;
+        server = (server + 1) % SOCKET_SERVERS.length;
         retryTimer = setTimeout(connect, delay);
       };
     }
@@ -242,6 +260,7 @@ export function useLiveMatch(matchId) {
       stopped = true;
       clearTimeout(retryTimer);
       clearTimeout(backgroundTimer);
+      clearTimeout(connectTimer);
       socket?.close();
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('offline', handleOffline);

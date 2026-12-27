@@ -4,6 +4,8 @@
 //
 //   npm run loadtest                                                  (local server)
 //   npm run loadtest -- --url wss://<backend-host> --clients 50 --balls 10
+//   npm run loadtest -- --url ws://localhost:4001,ws://localhost:4002   (two instances: fans are split
+//        between them, and fans who drop off come back on the other one)
 //
 // Times measured:
 //   server → fan : arrival time minus the ball's createdAt. Exact locally; against a remote
@@ -22,8 +24,8 @@ const { values: args } = parseArgs({
   },
 });
 
-const WS_BASE = args.url.replace(/\/+$/, '');
-const HTTP_BASE = WS_BASE.replace(/^ws/, 'http');
+const SERVERS = args.url.split(',').map((url) => url.trim().replace(/\/+$/, ''));
+const HTTP_BASE = SERVERS[0].replace(/^ws/, 'http');
 const CLIENTS = Number(args.clients);
 const BALLS = Number(args.balls);
 const RECONNECT_CLIENTS = Math.min(Number(args['reconnect-clients']), CLIENTS);
@@ -43,10 +45,10 @@ const percentile = (values, p) => {
 const isContiguous = (seqs) => seqs.every((seq, i) => i === 0 || seq === seqs[i - 1] + 1);
 
 // One simulated fan. Records every ball and whether it arrived as replay or live.
-function openFan(since) {
+function openFan(since, server) {
   const fan = { balls: [], replayDone: false, socket: null };
   fan.ready = new Promise((resolve, reject) => {
-    const socket = new WebSocket(`${WS_BASE}/ws?matchId=${args.match}&since=${since}`);
+    const socket = new WebSocket(`${SERVERS[server % SERVERS.length]}/ws?matchId=${args.match}&since=${since}`);
     fan.socket = socket;
     socket.on('message', (data) => {
       const message = JSON.parse(data);
@@ -71,7 +73,7 @@ async function waitFor(condition, timeoutMs, label) {
 }
 
 async function main() {
-  console.log(`Krikbuzz Live realtime test → ${WS_BASE}  (${CLIENTS} fans, ${BALLS} balls)\n`);
+  console.log(`Krikbuzz Live realtime test → ${SERVERS.join(' + ')}  (${CLIENTS} fans, ${BALLS} balls)\n`);
 
   const health = await fetch(`${HTTP_BASE}/api/health`).then((r) => r.json());
   check(health.status === 'ok', 'GET /api/health did not return { status: "ok" }');
@@ -80,7 +82,7 @@ async function main() {
 
   // Phase 1: every fan connects from the same seq, so all of them should see identical balls.
   const connectStarted = Date.now();
-  const fans = Array.from({ length: CLIENTS }, () => openFan(startSeq));
+  const fans = Array.from({ length: CLIENTS }, (_, index) => openFan(startSeq, index));
   await Promise.all(fans.map((fan) => fan.ready));
   console.log(`✓ ${CLIENTS} fans connected and replayed in ${Date.now() - connectStarted} ms`);
 
@@ -122,7 +124,7 @@ async function main() {
   const missedUntil = Math.max(...lastSeen) + 2;
   await waitFor(() => fans[CLIENTS - 1].balls.some((b) => b.seq >= missedUntil), 4 * MAX_GAP_MS, 'balls while offline');
 
-  const returning = lastSeen.map((seq) => openFan(seq));
+  const returning = lastSeen.map((seq, index) => openFan(seq, index + 1)); // on the next server, if there are several
   await Promise.all(returning.map((fan) => fan.ready));
   const catchUpTarget = Math.max(...returning.map((fan) => fan.balls.at(-1)?.seq ?? 0)) + 1;
   await waitFor(() => returning.every((fan) => fan.balls.some((b) => b.seq >= catchUpTarget)), 2 * MAX_GAP_MS + 5000, 'live balls after reconnect');

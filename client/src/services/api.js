@@ -3,11 +3,14 @@
 // Empty in development (Vite proxies /api to the backend); the backend URL in production.
 export const API_BASE_URL = (import.meta.env.VITE_API_URL ?? '').replace(/\/+$/, '');
 
-// ws://… or wss://… for /ws?matchId=…&since=…
-export function matchSocketUrl(matchId, since) {
-  const base = API_BASE_URL
-    ? API_BASE_URL.replace(/^http/, 'ws')
-    : `${window.location.protocol === 'https:' ? 'wss' : 'ws'}://${window.location.host}`;
+// The servers a fan's live connection can use. Normally just the API's own; with several backend
+// instances (they share events through Redis) VITE_WS_URLS lists them all, comma separated.
+const listedServers = (import.meta.env.VITE_WS_URLS ?? '').split(',').map((url) => url.trim().replace(/\/+$/, '')).filter(Boolean);
+export const SOCKET_SERVERS = listedServers.length > 0 ? listedServers : [API_BASE_URL || window.location.origin];
+
+// ws://… or wss://… for /ws?matchId=…&since=…, on the chosen server
+export function matchSocketUrl(matchId, since, server = 0) {
+  const base = SOCKET_SERVERS[server].replace(/^http/, 'ws');
   const params = new URLSearchParams({ matchId });
   if (since !== null && since !== undefined) params.set('since', String(since));
   return `${base}/ws?${params}`;
