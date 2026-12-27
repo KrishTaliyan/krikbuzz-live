@@ -48,6 +48,11 @@ export function getServiceStatus({ simulators, hub, databaseConnected, ai = null
     };
   });
 
+  // An instance that does not bowl gets its balls through the relay: no balls is a problem there too.
+  if (relay && simulators.size === 0) {
+    for (const matchId of relay.silentMatches(BEHIND_AFTER_MS)) problems.push(`no balls arriving for match ${matchId}`);
+  }
+
   return {
     healthy: problems.length === 0,
     body: {
@@ -58,7 +63,7 @@ export function getServiceStatus({ simulators, hub, databaseConnected, ai = null
       matches,
       ai,
       alerts,
-      relay, // null with a single instance
+      relay: relay?.status() ?? null, // null with a single instance
     },
   };
 }

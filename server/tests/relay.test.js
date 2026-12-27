@@ -4,6 +4,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { WebSocket } from 'ws';
 import { createApp } from '../src/app.js';
 import { connectRedis, MatchRelay } from '../src/services/matchRelay.js';
+import { getServiceStatus } from '../src/services/status.service.js';
 import { DEMO_MATCH } from '../src/simulator/demoMatch.js';
 import { MatchSimulator } from '../src/simulator/matchSimulator.js';
 import { MatchHub } from '../src/websocket/matchHub.js';
@@ -234,6 +235,20 @@ describe('work done once', () => {
 
     await waitFor(() => remoteBall.mock.calls.length === 2);
     expect(localBall).not.toHaveBeenCalled();
+  });
+
+  it('an instance that does not bowl reports a problem when balls stop arriving', async () => {
+    let now = Date.now();
+    const redis = new FakeRedis();
+    const a = await startInstance({ redis, bowls: true });
+    const b = await startInstance({ redis, relayOptions: { now: () => now } });
+    const status = () => getServiceStatus({ simulators: new Map(), relay: b.relay, databaseConnected: true, now });
+    now += 20_000;
+    expect(status().healthy).toBe(false);
+    expect(status().body.problems).toEqual(['no balls arriving for match demo']);
+
+    await bowl(a, 1);
+    await waitFor(() => status().healthy);
   });
 
   it('an instance that vanished stops counting as audience', async () => {

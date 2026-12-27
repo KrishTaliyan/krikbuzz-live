@@ -72,6 +72,7 @@ export class MatchRelay {
     this.stopped = false;
     this.lastSeq = new Map(); // matchId → newest seq this instance's fans were given
     this.lastBallAt = new Map(); // matchId → when a ball last came from this instance or from Redis
+    this.lastArrivalAt = new Map(); // matchId → when fans here last got a ball, by any route
     this.lastOwnBallAt = new Map(); // matchId → when this instance last bowled one
     this.queues = new Map(); // matchId → promise chain, so balls are handled strictly one after another
     this.localAudience = new Map(); // matchId → fans connected to this instance
@@ -82,6 +83,7 @@ export class MatchRelay {
       this.lastSeq.set(ball.matchId, Math.max(ball.seq, this.lastSeq.get(ball.matchId) ?? 0));
       this.lastBallAt.set(ball.matchId, this.now());
       this.lastOwnBallAt.set(ball.matchId, this.now());
+      this.lastArrivalAt.set(ball.matchId, this.now());
       this.publish({ kind: 'ball', ball });
     };
     this.onBroadcast = ({ matchId, message }) => this.publish({ kind: 'broadcast', matchId, message });
@@ -107,6 +109,7 @@ export class MatchRelay {
     for (const matchId of this.matchIds) {
       this.lastSeq.set(matchId, await this.loadLatestSeq(matchId));
       this.lastBallAt.set(matchId, this.now());
+      this.lastArrivalAt.set(matchId, this.now());
     }
     this.events.on('ball', this.onBall);
     this.events.on('broadcast', this.onBroadcast);
@@ -188,6 +191,7 @@ export class MatchRelay {
 
   deliver(ball) {
     this.lastSeq.set(ball.matchId, ball.seq);
+    this.lastArrivalAt.set(ball.matchId, this.now());
     this.events.emit('remote_ball', ball);
   }
 
@@ -236,6 +240,11 @@ export class MatchRelay {
     }
     const watching = [...instances.values()].reduce((sum, instance) => sum + instance.watching, 0);
     this.events.emit('remote_audience', { matchId, watching }); // the hub ignores an unchanged number
+  }
+
+  // Matches whose fans here have had no ball for longer than limitMs, from Redis or MongoDB.
+  silentMatches(limitMs) {
+    return this.matchIds.filter((matchId) => this.now() - (this.lastArrivalAt.get(matchId) ?? 0) > limitMs);
   }
 
   // For /api/status.
