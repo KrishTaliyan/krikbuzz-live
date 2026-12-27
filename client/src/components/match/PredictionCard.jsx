@@ -8,7 +8,7 @@ import { BUCKETS, bucketLabel, isSameOver, legalBallsBeforeOver } from '../../ut
 import { LevelBar, StreakFlame } from '../rewards.jsx';
 
 const POINTS_STYLE = {
-  10: 'bg-neon-400 text-ink-950',
+  10: 'bg-neon-400 text-on-neon',
   3: 'bg-amber-400/20 text-amber-300',
   0: 'bg-ink-800 text-ink-400',
 };
@@ -92,7 +92,7 @@ export default function PredictionCard({ target, latestBall, predictions, record
                       whileTap={canPick ? { scale: 0.96 } : undefined}
                       className={`flex cursor-pointer flex-col items-center rounded-2xl border-2 px-2 py-4 text-center transition-colors peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-neon-400 peer-disabled:cursor-not-allowed sm:py-5 ${
                         locked
-                          ? 'border-neon-400 bg-neon-400 text-ink-950'
+                          ? 'border-neon-400 bg-neon-400 text-on-neon'
                           : chosen
                             ? 'border-neon-400 bg-neon-400/10 text-neon-300'
                             : current
@@ -113,7 +113,7 @@ export default function PredictionCard({ target, latestBall, predictions, record
             <Link
               to="/login"
               state={{ from: location.pathname }}
-              className="mt-3 flex w-full items-center justify-center rounded-xl bg-neon-400 px-4 py-3 font-semibold text-ink-950 hover:bg-neon-300"
+              className="mt-3 flex w-full items-center justify-center rounded-xl bg-neon-400 px-4 py-3 font-semibold text-on-neon hover:bg-neon-300"
             >
               Log in to predict
             </Link>
@@ -124,7 +124,7 @@ export default function PredictionCard({ target, latestBall, predictions, record
               type="submit"
               disabled={!choice || submitting}
               aria-busy={submitting || undefined}
-              className="mt-3 flex w-full items-center justify-center gap-2 rounded-xl bg-neon-400 px-4 py-3 font-semibold text-ink-950 transition-colors hover:bg-neon-300 disabled:cursor-not-allowed disabled:bg-ink-700 disabled:text-ink-400"
+              className="mt-3 flex w-full items-center justify-center gap-2 rounded-xl bg-neon-400 px-4 py-3 font-semibold text-on-neon transition-colors hover:bg-neon-300 disabled:cursor-not-allowed disabled:bg-ink-700 disabled:text-ink-400"
             >
               <Lock aria-hidden="true" className="size-4" />
               {submitting ? 'Locking in…' : choice ? `Lock in ${bucketLabel(choice)} runs` : 'Choose a bucket'}

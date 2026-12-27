@@ -130,7 +130,7 @@ function StatusLine({ result, score, inningsNumber, inningsOver, bowlingTeam }) 
   if (!text) return null;
 
   return (
-    <p className={`relative mt-4 rounded-xl px-3.5 py-2.5 text-sm font-semibold ${result ? 'bg-neon-400 text-ink-950' : 'bg-ink-800/80 text-neon-300'}`}>
+    <p className={`relative mt-4 rounded-xl px-3.5 py-2.5 text-sm font-semibold ${result ? 'bg-neon-400 text-on-neon' : 'bg-ink-800/80 text-neon-300'}`}>
       {text}
     </p>
   );

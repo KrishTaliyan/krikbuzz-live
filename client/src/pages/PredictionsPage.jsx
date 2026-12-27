@@ -68,7 +68,7 @@ export default function PredictionsPage() {
   );
 }
 
-const POINTS_STYLE = { 10: 'bg-neon-400 text-ink-950', 3: 'bg-amber-400/20 text-amber-300', 0: 'bg-ink-800 text-ink-400' };
+const POINTS_STYLE = { 10: 'bg-neon-400 text-on-neon', 3: 'bg-amber-400/20 text-amber-300', 0: 'bg-ink-800 text-ink-400' };
 
 function PickHistory({ predictions, status }) {
   return (

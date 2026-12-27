@@ -66,7 +66,7 @@ export function BadgeGrid({ badges }) {
           >
             <span
               aria-hidden="true"
-              className={`grid size-8 shrink-0 place-items-center rounded-xl ${badge.earned ? 'bg-neon-400 text-ink-950' : 'bg-ink-800 text-ink-400'}`}
+              className={`grid size-8 shrink-0 place-items-center rounded-xl ${badge.earned ? 'bg-neon-400 text-on-neon' : 'bg-ink-800 text-ink-400'}`}
             >
               <Icon className="size-4" />
             </span>

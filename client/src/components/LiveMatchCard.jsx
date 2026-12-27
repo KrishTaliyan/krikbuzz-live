@@ -76,7 +76,7 @@ export default function LiveMatchCard({ matchId = 'demo' }) {
 
       <Link
         to={`/match/${matchId}`}
-        className="mt-6 inline-flex items-center gap-2 rounded-xl bg-neon-400 px-5 py-3 font-semibold text-ink-950 hover:bg-neon-300"
+        className="mt-6 inline-flex items-center gap-2 rounded-xl bg-neon-400 px-5 py-3 font-semibold text-on-neon hover:bg-neon-300"
       >
         Watch live
         <ArrowRight aria-hidden="true" className="size-4" />

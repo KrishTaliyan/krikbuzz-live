@@ -3,6 +3,7 @@ import { Link, NavLink, Outlet, useLocation } from 'react-router';
 import Logo from '../components/Logo.jsx';
 import PageFade from '../components/PageFade.jsx';
 import { useAuth } from '../hooks/useAuth.js';
+import ThemeToggle from '../components/ThemeToggle.jsx';
 
 // The app has one always-live demo match, so the match pages link straight to it.
 const MATCH = '/match/demo';
@@ -35,7 +36,7 @@ function AccountLink() {
     return (
       <Link
         to="/login"
-        className="whitespace-nowrap rounded-lg bg-neon-400 px-3.5 py-2 text-sm font-semibold text-ink-950 hover:bg-neon-300"
+        className="whitespace-nowrap rounded-lg bg-neon-400 px-3.5 py-2 text-sm font-semibold text-on-neon hover:bg-neon-300"
       >
         Log in
       </Link>
@@ -52,7 +53,7 @@ function AccountLink() {
     >
       <span
         aria-hidden="true"
-        className="grid size-7 place-items-center rounded-md bg-neon-400 font-display font-bold text-ink-950"
+        className="grid size-7 place-items-center rounded-md bg-neon-400 font-display font-bold text-on-neon"
       >
         {user.name.charAt(0).toUpperCase()}
       </span>
@@ -74,7 +75,7 @@ export default function AppLayout() {
       {/* Lets keyboard users jump past the header straight to the page content */}
       <a
         href="#main-content"
-        className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded-lg focus:bg-neon-400 focus:px-4 focus:py-2 focus:font-semibold focus:text-ink-950"
+        className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded-lg focus:bg-neon-400 focus:px-4 focus:py-2 focus:font-semibold focus:text-on-neon"
       >
         Skip to content
       </a>
@@ -95,6 +96,7 @@ export default function AppLayout() {
                 ))}
               </ul>
             </nav>
+            <ThemeToggle />
             <AccountLink />
           </div>
         </div>

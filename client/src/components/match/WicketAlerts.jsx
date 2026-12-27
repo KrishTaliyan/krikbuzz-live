@@ -36,7 +36,7 @@ export default function WicketAlerts({ alerts }) {
         to="/login"
         state={{ from: location.pathname }}
         aria-label="Log in to turn on wicket alerts"
-        className={`rounded-xl bg-neon-400 font-semibold text-ink-950 hover:bg-neon-300 ${small}`}
+        className={`rounded-xl bg-neon-400 font-semibold text-on-neon hover:bg-neon-300 ${small}`}
       >
         Log in
       </Link>

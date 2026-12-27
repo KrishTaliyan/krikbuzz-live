@@ -89,7 +89,7 @@ export default function ChatPanel({ chat, connection, watching = null }) {
                     {time}
                     <span className="font-semibold text-neon-400">You</span>
                   </p>
-                  <p className="mt-1 max-w-[85%] rounded-2xl rounded-tr-md bg-neon-400 px-3.5 py-2 break-words text-ink-950">{message.text}</p>
+                  <p className="mt-1 max-w-[85%] rounded-2xl rounded-tr-md bg-neon-400 px-3.5 py-2 break-words text-on-neon">{message.text}</p>
                 </li>
               );
             }
@@ -116,7 +116,7 @@ export default function ChatPanel({ chat, connection, watching = null }) {
             <Link
               to="/login"
               state={{ from: location.pathname }}
-              className="rounded-xl bg-neon-400 px-4 py-2 font-semibold whitespace-nowrap text-ink-950 hover:bg-neon-300"
+              className="rounded-xl bg-neon-400 px-4 py-2 font-semibold whitespace-nowrap text-on-neon hover:bg-neon-300"
             >
               Log in to chat
             </Link>

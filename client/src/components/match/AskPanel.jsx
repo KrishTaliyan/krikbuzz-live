@@ -110,7 +110,7 @@ export default function AskPanel({ ask: { entries, pending, retryAt, ask } }) {
         )}
         {conversation.map((entry) => (
           <li key={entry.id} className="space-y-3">
-            <p className="ml-auto w-fit max-w-[85%] rounded-2xl rounded-br-md bg-neon-400 px-3.5 py-2.5 text-sm font-medium text-ink-950">
+            <p className="ml-auto w-fit max-w-[85%] rounded-2xl rounded-br-md bg-neon-400 px-3.5 py-2.5 text-sm font-medium text-on-neon">
               <span className="sr-only">You asked: </span>
               {entry.question}
             </p>
@@ -177,7 +177,7 @@ export default function AskPanel({ ask: { entries, pending, retryAt, ask } }) {
             type="submit"
             disabled={!question.trim() || blocked}
             aria-busy={pending || undefined}
-            className="grid h-12 min-w-12 shrink-0 place-items-center rounded-xl bg-neon-400 px-3 font-semibold text-ink-950 transition-colors hover:bg-neon-300 disabled:cursor-not-allowed disabled:bg-ink-700 disabled:text-ink-400"
+            className="grid h-12 min-w-12 shrink-0 place-items-center rounded-xl bg-neon-400 px-3 font-semibold text-on-neon transition-colors hover:bg-neon-300 disabled:cursor-not-allowed disabled:bg-ink-700 disabled:text-ink-400"
           >
             {waitSeconds > 0 ? (
               <span aria-label={`Wait ${waitSeconds} seconds`}>{waitSeconds} s</span>

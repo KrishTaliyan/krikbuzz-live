@@ -2,7 +2,7 @@ import { ballChipLabel, ballKind, describeBall, overBall } from '../../utils/cri
 
 const KIND_CLASSES = {
   wicket: 'bg-red-500 text-white',
-  six: 'bg-neon-400 text-ink-950',
+  six: 'bg-neon-400 text-on-neon',
   four: 'bg-neon-400/20 text-neon-300 ring-1 ring-neon-400/60',
   extra: 'bg-amber-400/15 text-amber-300 ring-1 ring-amber-400/40',
   dot: 'bg-ink-800 text-ink-400',

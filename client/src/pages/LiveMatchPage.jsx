@@ -101,7 +101,7 @@ export default function LiveMatchPage() {
                 type="button"
                 onClick={spoken.toggle}
                 aria-pressed={spoken.on}
-                className={`flex shrink-0 items-center gap-2 rounded-xl px-3.5 py-2 text-sm font-semibold transition-colors ${spoken.on ? 'bg-neon-400 text-ink-950' : 'border border-ink-600 text-white hover:border-neon-400'}`}
+                className={`flex shrink-0 items-center gap-2 rounded-xl px-3.5 py-2 text-sm font-semibold transition-colors ${spoken.on ? 'bg-neon-400 text-on-neon' : 'border border-ink-600 text-white hover:border-neon-400'}`}
               >
                 {spoken.on ? <Volume2 aria-hidden="true" className="size-4" /> : <VolumeX aria-hidden="true" className="size-4" />}
                 Commentary {spoken.on ? 'on' : 'off'}

@@ -1,7 +1,7 @@
 import Spinner from './Spinner.jsx';
 
 const VARIANT_CLASSES = {
-  primary: 'bg-neon-400 text-ink-950 enabled:hover:bg-neon-300',
+  primary: 'bg-neon-400 text-on-neon enabled:hover:bg-neon-300',
   secondary: 'border border-ink-600 text-white hover:border-neon-400 hover:text-neon-400',
 };
 // A button that cannot be used yet looks clearly off; one that is busy keeps its colour.

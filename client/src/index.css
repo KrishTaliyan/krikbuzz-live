@@ -22,6 +22,49 @@
   --color-neon-300: #dcff7a;
   --color-neon-400: #c6ff2e;
   --color-neon-500: #a6e000;
+
+  /* Text on a lime (neon) background: dark in both themes */
+  --color-on-neon: #050607;
+}
+
+/*
+  Light theme: the same layout and brand lime, on light surfaces. The ink scale is turned around
+  (950 is the page, 300 the strongest grey text) and "white" text becomes near-black, so every
+  component follows without its own light styles. Accent text that is only readable on black
+  (lime, amber, light red) gets a darker shade of the same colour.
+*/
+:root[data-theme='light'] {
+  --color-ink-950: #f3f4ef;
+  --color-ink-900: #f9faf6;
+  --color-ink-850: #ffffff;
+  --color-ink-800: #eceee7;
+  --color-ink-700: #dcdfd6;
+  --color-ink-600: #c4c9be;
+  --color-ink-400: #5b6371;
+  --color-ink-300: #394150;
+  --color-white: #0c0f12;
+}
+
+:root[data-theme='light'] :is(.text-neon-300, .text-neon-400, .text-neon-500, .hover\:text-neon-300:hover, .hover\:text-neon-400:hover, .group:hover .group-hover\:text-neon-400) {
+  color: #4a7a00;
+}
+:root[data-theme='light'] :is(.fill-neon-400) {
+  fill: #4a7a00;
+}
+:root[data-theme='light'] :is(.text-amber-300) {
+  color: #b45309;
+}
+:root[data-theme='light'] :is(.fill-amber-300) {
+  fill: #b45309;
+}
+:root[data-theme='light'] :is(.text-red-300, .text-red-400) {
+  color: #dc2626;
+}
+:root[data-theme='light'] :is(.text-sky-300) {
+  color: #0369a1;
+}
+:root[data-theme='light'] :is(.text-orange-400) {
+  color: #c2410c;
 }
 
 @layer base {
@@ -29,11 +72,19 @@
     color-scheme: dark;
   }
 
+  html[data-theme='light'] {
+    color-scheme: light;
+  }
+
   body {
     @apply min-h-dvh bg-ink-950 font-sans text-white antialiased;
     /* Subtle floodlight glow at the top of every page */
     background-image: radial-gradient(60rem 28rem at 50% -8rem, rgb(198 255 46 / 0.07), transparent);
     background-repeat: no-repeat;
+  }
+
+  html[data-theme='light'] body {
+    background-image: radial-gradient(60rem 28rem at 50% -8rem, rgb(132 204 22 / 0.12), transparent);
   }
 
   /* One consistent, clearly visible keyboard focus style across the app */

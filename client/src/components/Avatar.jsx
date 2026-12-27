@@ -2,13 +2,13 @@
 // has the same colour on the leaderboard and in the chat. Decorative: the name is always shown
 // next to it, so screen readers skip it.
 const COLOURS = [
-  'bg-neon-400 text-ink-950',
-  'bg-sky-400 text-ink-950',
-  'bg-amber-300 text-ink-950',
-  'bg-violet-400 text-ink-950',
-  'bg-orange-400 text-ink-950',
-  'bg-emerald-400 text-ink-950',
-  'bg-pink-400 text-ink-950',
+  'bg-neon-400 text-on-neon',
+  'bg-sky-400 text-on-neon',
+  'bg-amber-300 text-on-neon',
+  'bg-violet-400 text-on-neon',
+  'bg-orange-400 text-on-neon',
+  'bg-emerald-400 text-on-neon',
+  'bg-pink-400 text-on-neon',
 ];
 
 function colourFor(id = '') {

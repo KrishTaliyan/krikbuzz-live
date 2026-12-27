@@ -37,7 +37,7 @@ export default function ProfilePage() {
         <div className="flex items-center gap-4">
           <span
             aria-hidden="true"
-            className="grid size-14 place-items-center rounded-2xl bg-neon-400 font-display text-2xl font-bold text-ink-950"
+            className="grid size-14 place-items-center rounded-2xl bg-neon-400 font-display text-2xl font-bold text-on-neon"
           >
             {user.name.charAt(0).toUpperCase()}
           </span>

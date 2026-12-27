@@ -12,6 +12,15 @@
     <link rel="manifest" href="/manifest.webmanifest" />
     <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
     <title>Krikbuzz Live</title>
+    <script>
+      // Apply the saved theme before the first paint, so a light-theme fan never sees a dark flash.
+      try {
+        if (localStorage.getItem('krikbuzz:theme') === 'light') {
+          document.documentElement.dataset.theme = 'light';
+          document.querySelector('meta[name=theme-color]').setAttribute('content', '#f3f4ef');
+        }
+      } catch {}
+    </script>
   </head>
   <body>
     <div id="root"></div>
