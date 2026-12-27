@@ -9,6 +9,7 @@ import PredictionCard from '../components/match/PredictionCard.jsx';
 import SavedCopyNotice from '../components/match/SavedCopyNotice.jsx';
 import ScorecardPanel from '../components/match/ScorecardPanel.jsx';
 import ScorePanel from '../components/match/ScorePanel.jsx';
+import MissedBalls from '../components/match/MissedBalls.jsx';
 import RecentOvers from '../components/match/RecentOvers.jsx';
 import ScoreWorm from '../components/match/ScoreWorm.jsx';
 import WicketAlerts from '../components/match/WicketAlerts.jsx';
@@ -44,6 +45,7 @@ export default function LiveMatchPage() {
     <div className="mx-auto max-w-3xl space-y-4 lg:max-w-6xl">
       <title>{`${live.match.title} · Krikbuzz Live`}</title>
       {live.savedAt && <SavedCopyNotice savedAt={live.savedAt} />}
+      <MissedBalls catchUp={live.catchUp} balls={live.balls} />
       <div className="grid grid-cols-[minmax(0,1fr)] gap-4 lg:grid-cols-[minmax(0,1fr)_22rem] lg:items-start xl:grid-cols-[minmax(0,1fr)_24rem]">
         <ScorePanel
           match={live.match}

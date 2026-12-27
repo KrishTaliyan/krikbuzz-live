@@ -19,7 +19,7 @@ const initialState = {
   balls: [], // oldest → newest
   connection: 'connecting', // 'connecting' | 'live' | 'reconnecting' | 'offline' | 'paused' (tab in the background)
   watching: null,
-  catchUp: null, // { count, id } shown after a reconnect replay
+  catchUp: null, // { count, lastSeq, id } after a reconnect replay: how many balls were missed, up to which seq
   liveSince: null, // seq of the last replayed ball; balls after it arrived live (used for animations)
   leaderboardUpdate: null, // the latest { type: 'leaderboard', … } message, pushed after an over is scored
   chatLive: [], // chat messages received over the WebSocket, oldest first (history comes from useChat)
@@ -61,7 +61,7 @@ function reducer(state, action) {
         connection: 'live',
         savedAt: null,
         liveSince: action.lastSeq,
-        catchUp: action.isReconnect && action.replayed > 0 ? { count: action.replayed, id: Date.now() } : state.catchUp,
+        catchUp: action.isReconnect && action.replayed > 0 ? { count: action.replayed, lastSeq: action.lastSeq, id: Date.now() } : state.catchUp,
       };
     case 'CONNECTION':
       return { ...state, connection: action.status };
