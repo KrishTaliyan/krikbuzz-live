@@ -90,14 +90,14 @@ export default function PredictionCard({ target, latestBall, predictions, record
                     />
                     <motion.span
                       whileTap={canPick ? { scale: 0.96 } : undefined}
-                      className={`flex cursor-pointer flex-col items-center rounded-2xl border-2 px-2 py-4 text-center transition-colors peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-neon-400 peer-disabled:cursor-not-allowed sm:py-5 ${
+                      className={`flex cursor-pointer flex-col items-center rounded-2xl border-2 px-2 py-4 text-center transition-[color,background-color,border-color,box-shadow,transform] duration-200 peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-neon-400 peer-disabled:cursor-not-allowed sm:py-5 ${
                         locked
-                          ? 'border-neon-400 bg-neon-400 text-on-neon'
+                          ? 'border-neon-400 bg-neon-400 text-on-neon shadow-lg shadow-neon-400/25'
                           : chosen
-                            ? 'border-neon-400 bg-neon-400/10 text-neon-300'
+                            ? 'border-neon-400 bg-neon-400/10 text-neon-300 shadow-lg shadow-neon-400/15'
                             : current
                               ? 'border-ink-700 bg-ink-900 text-ink-400 opacity-50'
-                              : 'border-ink-600 bg-ink-900 text-white hover:border-ink-400'
+                              : 'border-ink-700 bg-linear-to-b from-ink-800/70 to-ink-900 text-white hover:-translate-y-0.5 hover:border-neon-400/50 hover:shadow-lg hover:shadow-black/20'
                       } ${!user ? 'opacity-60' : ''}`}
                     >
                       <span className="font-display text-3xl leading-none font-bold tabular-nums sm:text-4xl">{bucket.label}</span>

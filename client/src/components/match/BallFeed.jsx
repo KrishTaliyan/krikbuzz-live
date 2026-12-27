@@ -74,7 +74,7 @@ function OverGroup({ over, open, foldable, onToggle, commentary }) {
   );
 
   return (
-    <section className="overflow-hidden rounded-2xl border border-ink-700/70 bg-ink-900/40">
+    <section className="overflow-hidden rounded-2xl border border-ink-700/70 bg-ink-850/60">
       {foldable ? (
         <button
           type="button"
@@ -118,11 +118,11 @@ function BallRow({ ball, line }) {
   return (
     <motion.li
       data-seq={ball.seq}
-      layout
+      layout={!still}
       initial={{ opacity: 0, y: still ? 0 : -12 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.3 }}
-      className="flex gap-3 px-1 py-3"
+      className="flex gap-3 rounded-xl px-1.5 py-3 transition-colors hover:bg-ink-800/30"
     >
       <div className="flex w-12 shrink-0 flex-col items-center gap-1">
         <BallChip ball={ball} size="sm" />

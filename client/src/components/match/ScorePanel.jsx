@@ -33,6 +33,17 @@ export default function ScorePanel({ match, latestBall, scoreboard, connection, 
         className="pointer-events-none absolute -right-16 -top-16 size-56 rounded-full opacity-20 blur-3xl"
         style={{ backgroundColor: batting.color }}
       />
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute -bottom-24 -left-20 size-56 rounded-full opacity-10 blur-3xl"
+        style={{ backgroundColor: bowling.color }}
+      />
+      {/* A thin strip in the two teams' colours along the top edge */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-x-0 top-0 h-1"
+        style={{ backgroundImage: `linear-gradient(90deg, ${batting.color}, ${batting.color} 55%, ${bowling.color})` }}
+      />
 
       <div className="relative flex flex-wrap items-center justify-between gap-3">
         <ConnectionBadge connection={connection} watching={watching} />

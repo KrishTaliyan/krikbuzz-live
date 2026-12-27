@@ -14,20 +14,20 @@ export default function CreasePanel({ latestBall, line }) {
         <caption className="sr-only">Batters at the crease</caption>
         <thead>
           <tr className="text-left text-xs uppercase tracking-wider text-ink-400">
-            <th scope="col" className="pb-2 font-medium">Batter</th>
+            <th scope="col" className="pb-2 pl-2.5 font-medium">Batter</th>
             <th scope="col" className="pb-2 text-right font-medium">R</th>
             <th scope="col" className="pb-2 text-right font-medium">B</th>
             <th scope="col" className="hidden pb-2 text-right font-medium sm:table-cell">4s</th>
             <th scope="col" className="hidden pb-2 text-right font-medium sm:table-cell">6s</th>
-            <th scope="col" className="pb-2 text-right font-medium">SR</th>
+            <th scope="col" className="pb-2 pr-2 text-right font-medium">SR</th>
           </tr>
         </thead>
         <tbody className="tabular-nums">
           {batters.map((batter, index) => {
             const onStrike = index === 0 && !batter.out;
             return (
-              <tr key={batter.name} className={batter.out ? 'text-ink-400 line-through' : onStrike ? 'bg-neon-400/[0.06]' : ''}>
-                <th scope="row" className="py-1.5 text-left font-semibold">
+              <tr key={batter.name} className={batter.out ? 'text-ink-400 line-through' : onStrike ? 'bg-neon-400/[0.07]' : ''}>
+                <th scope="row" className={`py-1.5 text-left font-semibold ${onStrike ? 'rounded-l-lg border-l-2 border-neon-400 pl-2' : 'pl-2.5'}`}>
                   {batter.name}
                   {onStrike && (
                     <span className="ml-1 text-neon-400" aria-label="on strike">
@@ -39,7 +39,7 @@ export default function CreasePanel({ latestBall, line }) {
                 <td className="py-1.5 text-right text-ink-300">{batter.balls}</td>
                 <td className="hidden py-1.5 text-right text-ink-300 sm:table-cell">{batter.fours}</td>
                 <td className="hidden py-1.5 text-right text-ink-300 sm:table-cell">{batter.sixes}</td>
-                <td className="py-1.5 text-right text-ink-300">{strikeRate(batter.runs, batter.balls)}</td>
+                <td className={`py-1.5 pr-2 text-right text-ink-300 ${onStrike ? 'rounded-r-lg' : ''}`}>{strikeRate(batter.runs, batter.balls)}</td>
               </tr>
             );
           })}
@@ -51,18 +51,18 @@ export default function CreasePanel({ latestBall, line }) {
           <caption className="sr-only">Current bowler</caption>
           <thead>
             <tr className="text-left text-xs uppercase tracking-wider text-ink-400">
-              <th scope="col" className="pb-2 pt-3 font-medium">Bowler</th>
+              <th scope="col" className="pb-2 pl-2.5 pt-3 font-medium">Bowler</th>
               <th scope="col" className="pb-2 pt-3 text-right font-medium">O</th>
               <th scope="col" className="pb-2 pt-3 text-right font-medium">R</th>
-              <th scope="col" className="pb-2 pt-3 text-right font-medium">W</th>
+              <th scope="col" className="pb-2 pr-2 pt-3 text-right font-medium">W</th>
             </tr>
           </thead>
           <tbody className="tabular-nums">
             <tr>
-              <th scope="row" className="py-1.5 text-left font-semibold">{bowler.name}</th>
+              <th scope="row" className="py-1.5 pl-2.5 text-left font-semibold">{bowler.name}</th>
               <td className="py-1.5 text-right text-ink-300">{bowler.overs}</td>
               <td className="py-1.5 text-right text-ink-300">{bowler.runs}</td>
-              <td className="py-1.5 text-right font-display text-lg font-bold">{bowler.wickets}</td>
+              <td className="py-1.5 pr-2 text-right font-display text-lg font-bold">{bowler.wickets}</td>
             </tr>
           </tbody>
         </table>

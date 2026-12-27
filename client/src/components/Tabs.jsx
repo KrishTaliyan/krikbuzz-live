@@ -19,7 +19,7 @@ export default function Tabs({ tabs, activeId, onChange, label }) {
 
   return (
     <div>
-      <div role="tablist" aria-label={label} className="flex gap-1 rounded-2xl border border-ink-700 bg-ink-900 p-1">
+      <div role="tablist" aria-label={label} className="flex gap-1 rounded-2xl border border-ink-700 bg-ink-900/80 p-1">
         {tabs.map((tab, index) => {
           const selected = tab.id === activeId;
           return (
@@ -37,7 +37,7 @@ export default function Tabs({ tabs, activeId, onChange, label }) {
               onClick={() => onChange(tab.id)}
               onKeyDown={(event) => handleKeyDown(event, index)}
               className={`flex-1 rounded-xl px-2 py-2 text-sm font-semibold whitespace-nowrap transition-colors sm:px-3 ${
-                selected ? 'bg-ink-700 text-neon-400' : 'text-ink-300 hover:text-white'
+                selected ? 'bg-ink-800 text-neon-400 shadow-sm ring-1 ring-ink-600/70' : 'text-ink-300 hover:bg-ink-800/50 hover:text-white'
               }`}
             >
               {tab.shortLabel ? (
