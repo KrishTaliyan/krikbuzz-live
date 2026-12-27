@@ -3,12 +3,13 @@ import { endsInnings, ordinalInnings } from '../../utils/cricket.js';
 import { teamStyle } from '../../utils/teams.js';
 import ConnectionBadge from './ConnectionBadge.jsx';
 import MomentBurst from './MomentBurst.jsx';
+import Reactions from './Reactions.jsx';
 import WinPredictor from './WinPredictor.jsx';
 
 // The big live score, read top to bottom: who is playing, the score, overs and run rate, then
 // the chase. Everything shown comes from the latest ball's scoreAfter snapshot, plus the result
 // from the server's scoreboard once the game is over.
-export default function ScorePanel({ match, latestBall, scoreboard, connection, watching, momentBall }) {
+export default function ScorePanel({ match, latestBall, scoreboard, connection, watching, momentBall, reactionBurst }) {
   const still = useReducedMotion(); // reduced motion: fade only, never move or scale
   const score = latestBall?.scoreAfter;
   const battingTeam = latestBall?.battingTeam ?? scoreboard.innings[0].battingTeam;
@@ -105,6 +106,8 @@ export default function ScorePanel({ match, latestBall, scoreboard, connection, 
       {score && !result && !(inningsNumber === 2 && inningsOver) && (
         <WinPredictor score={score} innings={inningsNumber} battingTeam={battingTeam} bowlingTeam={bowlingTeam} oversPerInnings={match.oversPerInnings} />
       )}
+
+      <Reactions matchId={match.id} burst={reactionBurst} />
 
       <MomentBurst ball={momentBall} />
     </section>

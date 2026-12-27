@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { CHAT_MAX_LENGTH } from '../models/ChatMessage.js';
 import { BUCKETS } from '../models/Prediction.js';
+import { REACTIONS } from '../services/reaction.service.js';
 
 // GET /api/matches/:id/balls?since=<seq>. Query values arrive as strings, so they are coerced.
 export const ballsQuerySchema = z.object({
@@ -107,4 +108,8 @@ export const alertSubscribeSchema = z.object({
 // DELETE /api/matches/:id/alerts { endpoint }
 export const alertUnsubscribeSchema = z.object({
   endpoint: z.url({ protocol: /^https$/, error: 'endpoint must be an https URL' }).max(1000, 'endpoint is too long'),
+});
+
+export const reactionSchema = z.object({
+  reaction: z.enum(REACTIONS, { error: `reaction must be one of: ${REACTIONS.join(', ')}` }),
 });

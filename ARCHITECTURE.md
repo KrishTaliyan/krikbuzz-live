@@ -479,6 +479,11 @@ flowchart TD
   the account's project.
 - Chat history is public like the scoreboard; posting needs a login. Messages are deleted after 3
   days (TTL index). React escapes message text, so a message cannot inject HTML.
+- **Live reactions** (`services/reaction.service.js`): a logged-in fan taps 🔥 👏 😮 😢
+  (`POST /api/matches/:id/reactions`, 5 taps per 3 s). Taps are not stored and not sent one by one:
+  each match adds them up and sends `{ type: 'reactions', counts }` once a second, and nothing in a
+  quiet second. Fan-out per tap would grow with taps × fans; this grows only with fans, so a burst
+  of 1,000 taps costs one message per fan.
 
 ## 10. AI commentary and "Ask the match" (implemented)
 

@@ -4,6 +4,7 @@ import { askQuestion } from '../controllers/ask.controller.js';
 import { listMessages, postMessage } from '../controllers/chat.controller.js';
 import { getBalls, getMatch, listMatches, simulate } from '../controllers/match.controller.js';
 import { createPrediction, getLeaderboard, listMyPredictions } from '../controllers/prediction.controller.js';
+import { postReaction } from '../controllers/reaction.controller.js';
 import { optionalAuth, requireAuth, requireRole } from '../middleware/auth.js';
 import { validateBody } from '../middleware/validate.js';
 import { ROLES } from '../models/User.js';
@@ -13,6 +14,7 @@ import {
   askSchema,
   chatMessageSchema,
   predictionSchema,
+  reactionSchema,
   simulateSchema,
 } from '../validators/match.validators.js';
 
@@ -31,6 +33,9 @@ router.get('/:id/leaderboard', optionalAuth, getLeaderboard);
 // M5: match chat. Reading is public like the scoreboard; posting needs a logged-in fan.
 router.post('/:id/chat', requireAuth, validateBody(chatMessageSchema), postMessage);
 router.get('/:id/chat', listMessages);
+
+// Live reactions (🔥 👏 😮 😢): logged-in fans; sent to every fan in one batch a second.
+router.post('/:id/reactions', requireAuth, validateBody(reactionSchema), postReaction);
 
 // M6: "Ask the match". Works without logging in (the contract does not require a token); fans
 // who are logged in get their own quota, everyone else shares a small one.

@@ -23,6 +23,7 @@ const initialState = {
   liveSince: null, // seq of the last replayed ball; balls after it arrived live (used for animations)
   leaderboardUpdate: null, // the latest { type: 'leaderboard', … } message, pushed after an over is scored
   chatLive: [], // chat messages received over the WebSocket, oldest first (history comes from useChat)
+  reactions: null, // the latest second of fans' reactions: { counts: { fire: n, … }, id }
   // Commentary that arrived after its ball: ball seq → { text, source } ('ai' or 'template').
   // A line can even arrive before its ball during a replay, so it is kept by seq, not in the ball.
   commentary: {},
@@ -79,6 +80,8 @@ function reducer(state, action) {
     }
     case 'LEADERBOARD':
       return { ...state, leaderboardUpdate: { ...action.message, id: Date.now() } };
+    case 'REACTIONS':
+      return { ...state, reactions: { counts: action.counts, id: (state.reactions?.id ?? 0) + 1 } };
     default:
       return state;
   }
@@ -176,6 +179,8 @@ export function useLiveMatch(matchId) {
           dispatch({ type: 'LEADERBOARD', message });
         } else if (message.type === 'chat') {
           dispatch({ type: 'CHAT', message: message.message });
+        } else if (message.type === 'reactions') {
+          dispatch({ type: 'REACTIONS', counts: message.counts });
         } else if (message.type === 'commentary') {
           dispatch({ type: 'COMMENTARY', ballSeq: message.ballSeq, text: message.text, source: message.source ?? 'ai' });
         }
